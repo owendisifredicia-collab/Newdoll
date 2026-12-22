@@ -68,6 +68,8 @@ ON_MOD_LOAD()
     const bool debug = cfg->GetBool("debug", true, "General");
     const bool probePlayerSkeleton =
         cfg->GetBool("probe_player_skeleton", false, "Diagnostics");
+    const bool logBoneOrientations =
+        cfg->GetBool("log_bone_orientations", true, "Diagnostics");
     cfg->Save();
 
     if (!enabled) {
@@ -125,6 +127,43 @@ ON_MOD_LOAD()
                     r[3], r[4], r[5],
                     r[6], r[7], r[8]
                 );
+            }
+
+            if (logBoneOrientations && diagnostics.hasBoneOrientationDiagnostics) {
+                for (std::size_t i = 0; i < newdoll::kGtaSaBoneCount; ++i) {
+                    const auto& bone = diagnostics.boneOrientations[i];
+                    if (!bone.hasRootRelativeBasis) continue;
+
+                    const auto& root = bone.rootRelativeBasis;
+                    const char* boneName = newdoll::GtaSaBoneName(bone.boneTag);
+                    const char* parentName = bone.parentBoneTag >= 0
+                        ? newdoll::GtaSaBoneName(bone.parentBoneTag)
+                        : "none";
+
+                    if (bone.hasParentRelativeBasis) {
+                        const auto& parent = bone.parentRelativeBasis;
+                        LogBoth(
+                            "HAnim bone %s tag=%d parent=%s tag=%d | ped [% .3f % .3f % .3f] [% .3f % .3f % .3f] [% .3f % .3f % .3f] | parent [% .3f % .3f % .3f] [% .3f % .3f % .3f] [% .3f % .3f % .3f]",
+                            boneName, bone.boneTag, parentName, bone.parentBoneTag,
+                            root[0], root[1], root[2],
+                            root[3], root[4], root[5],
+                            root[6], root[7], root[8],
+                            parent[0], parent[1], parent[2],
+                            parent[3], parent[4], parent[5],
+                            parent[6], parent[7], parent[8]
+                        );
+                    } else {
+                        LogBoth(
+                            "HAnim bone %s tag=%d parent=%s | ped [% .3f % .3f % .3f] [% .3f % .3f % .3f] [% .3f % .3f % .3f] | parent basis unavailable",
+                            boneName, bone.boneTag, parentName,
+                            root[0], root[1], root[2],
+                            root[3], root[4], root[5],
+                            root[6], root[7], root[8]
+                        );
+                    }
+                }
+            } else if (logBoneOrientations && !diagnostics.hasBoneOrientationDiagnostics) {
+                LogBoth("HAnim per-bone relative orientation unavailable (hierarchy is not world-space or basis validation failed).");
             }
 
             const auto& pelvis = pose.parts[0].position;
