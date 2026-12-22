@@ -86,13 +86,6 @@ bool MatrixToTransform(
         return false;
     }
 
-    if (std::fabs(pos.x) > 1000.0f ||
-        std::fabs(pos.y) > 1000.0f ||
-        std::fabs(pos.z) > 1000.0f) {
-        failure = SkeletonProbeFailure::PositionOutOfRange;
-        return false;
-    }
-
     // Matrix columns: right, up, at.
     const float m00 = right.x, m01 = up.x,   m02 = at.x;
     const float m10 = right.y, m11 = up.y,   m12 = at.y;
@@ -184,6 +177,8 @@ const char* SkeletonProbeFailureName(SkeletonProbeFailure failure) {
         case SkeletonProbeFailure::MissingSkinHierarchy: return "missing-skin-hanim-hierarchy";
         case SkeletonProbeFailure::InvalidHierarchy: return "invalid-hanim-hierarchy";
         case SkeletonProbeFailure::MissingMatrixArray: return "missing-hanim-matrix-array";
+        case SkeletonProbeFailure::MissingPedMatrix: return "missing-ped-world-matrix";
+        case SkeletonProbeFailure::InvalidPedMatrix: return "invalid-ped-world-matrix";
         case SkeletonProbeFailure::MissingBoneTag: return "bone-tag-not-found";
         case SkeletonProbeFailure::BoneIndexOutOfRange: return "bone-index-out-of-range";
         case SkeletonProbeFailure::NonFiniteMatrix: return "non-finite-matrix";
@@ -247,6 +242,34 @@ bool CaptureGtaSaSkeletonPose(
         pedPosition.z
     };
 
+    // HAnim matrices are world-space unless LOCALSPACEMATRICES is set.
+    // GTA SA's ordinary ped hierarchy currently reports 0x3000, so convert
+    // each sampled matrix into the ped's local frame before the controller sees it.
+    constexpr std::uint32_t kLocalSpaceMatrices = 0x4000u;
+    const bool hierarchyIsWorldSpace =
+        (report.hierarchyFlags & kLocalSpaceMatrices) == 0u;
+    Transform pedWorldTransform{};
+    if (hierarchyIsWorldSpace) {
+        const CMatrix* pedMatrix = ped->GetMatrix();
+        if (!pedMatrix) {
+            RecordFailure(report, SkeletonProbeFailure::MissingPedMatrix);
+            return false;
+        }
+
+        RwMatrix pedRwMatrix{};
+        pedRwMatrix.right = {pedMatrix->right.x, pedMatrix->right.y, pedMatrix->right.z};
+        pedRwMatrix.up = {pedMatrix->up.x, pedMatrix->up.y, pedMatrix->up.z};
+        pedRwMatrix.at = {pedMatrix->at.x, pedMatrix->at.y, pedMatrix->at.z};
+        pedRwMatrix.pos = {pedMatrix->pos.x, pedMatrix->pos.y, pedMatrix->pos.z};
+
+        SkeletonProbeFailure pedMatrixFailure = SkeletonProbeFailure::None;
+        if (!MatrixToTransform(pedRwMatrix, pedWorldTransform, pedMatrixFailure)) {
+            RecordFailure(report, SkeletonProbeFailure::InvalidPedMatrix);
+            return false;
+        }
+        report.worldToLocalApplied = true;
+    }
+
     std::array<Transform, kGtaSaBoneCount> source{};
     for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
         const std::int32_t boneTag = static_cast<std::int32_t>(kGtaSaBoneTags[i]);
@@ -260,8 +283,9 @@ bool CaptureGtaSaSkeletonPose(
             continue;
         }
 
+        Transform sampledTransform{};
         SkeletonProbeFailure matrixFailure = SkeletonProbeFailure::None;
-        if (!MatrixToTransform(matrices[index], source[i], matrixFailure)) {
+        if (!MatrixToTransform(matrices[index], sampledTransform, matrixFailure)) {
             if (report.failure == SkeletonProbeFailure::None) {
                 RecordFailure(report, matrixFailure, boneTag, index);
                 const RwMatrix& rejected = matrices[index];
@@ -270,6 +294,29 @@ bool CaptureGtaSaSkeletonPose(
                     rejected.pos.y,
                     rejected.pos.z
                 };
+                if (hierarchy->pNodeInfo) {
+                    report.resolvedNodeTag = hierarchy->pNodeInfo[index].nodeID;
+                }
+            }
+            continue;
+        }
+
+        if (hierarchyIsWorldSpace) {
+            if (!WorldToLocalTransform(sampledTransform, pedWorldTransform, source[i])) {
+                RecordFailure(report, SkeletonProbeFailure::InvalidPedMatrix, boneTag, index);
+                continue;
+            }
+        } else {
+            source[i] = sampledTransform;
+        }
+
+        const Vec3& localPosition = source[i].position;
+        if (std::fabs(localPosition.x) > 1000.0f ||
+            std::fabs(localPosition.y) > 1000.0f ||
+            std::fabs(localPosition.z) > 1000.0f) {
+            RecordFailure(report, SkeletonProbeFailure::PositionOutOfRange, boneTag, index);
+            if (report.failure == SkeletonProbeFailure::PositionOutOfRange) {
+                report.failedMatrixPosition = localPosition;
                 if (hierarchy->pNodeInfo) {
                     report.resolvedNodeTag = hierarchy->pNodeInfo[index].nodeID;
                 }
