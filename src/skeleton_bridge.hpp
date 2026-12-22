@@ -63,6 +63,20 @@ struct SkeletonPose {
     bool valid = false;
 };
 
+struct SkeletonControllerBindingDiagnostics {
+    std::size_t boundPartCount = 0;
+    std::size_t boundJointCount = 0;
+    float maxAnchorMismatch = 0.0f;
+};
+
+// Copies one sampled pose into the standalone controller and transfers all
+// 20 shared anchors into part-local joint coordinates. This only initializes
+// controller data; it does not advance physics or write to the GTA skeleton.
+bool InitializeControllerFromSkeletonPose(
+    ActiveRagdollController& controller,
+    const SkeletonPose& pose,
+    SkeletonControllerBindingDiagnostics* diagnostics = nullptr);
+
 // Input order is exactly kGtaSaBoneTags. Source transforms are local to the
 // ped's RenderWare object; this function does not apply the ped world matrix.
 bool BuildSkeletonPose(
