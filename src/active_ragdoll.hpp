@@ -1,0 +1,116 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace newdoll {
+
+constexpr std::size_t kPartCount = 21;
+constexpr std::size_t kJointCount = 20;
+constexpr float kFixedStep = 1.0f / 60.0f;
+
+struct Vec3 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+struct Quat {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float w = 1.0f;
+};
+
+struct Transform {
+    Vec3 position{};
+    Quat rotation{};
+};
+
+struct BodyPart {
+    Transform transform{};
+    Vec3 velocity{};
+    Vec3 angularVelocity{};
+    float mass = 1.0f;
+    float radius = 0.10f;
+    float halfLength = 0.10f;
+    bool enabled = true;
+};
+
+struct JointDefinition {
+    std::uint8_t parent = 0;
+    std::uint8_t child = 0;
+    Vec3 parentAnchor{};
+    Vec3 childAnchor{};
+    Quat targetRelativeRotation{};
+    float stiffness = 90.0f;
+    float damping = 9.0f;
+    float maxTorque = 180.0f;
+    float maxAnchorCorrection = 0.25f;
+};
+
+struct ControllerSettings {
+    Vec3 gravity{0.0f, 0.0f, -9.81f};
+    float groundHeight = 0.0f;
+    float groundFriction = 0.72f;
+    float groundRestitution = 0.02f;
+    float linearDamping = 0.025f;
+    float angularDamping = 0.04f;
+    float maxFrameDelta = 0.10f;
+    std::uint32_t maxSubsteps = 8;
+    bool groundCollision = true;
+    bool muscleMotors = true;
+};
+
+struct StepStats {
+    std::uint32_t substeps = 0;
+    std::uint32_t clampedAnchors = 0;
+    std::uint32_t groundContacts = 0;
+    bool finite = true;
+};
+
+class ActiveRagdollController {
+public:
+    ActiveRagdollController();
+
+    void Reset();
+    bool SetPart(std::size_t index, const BodyPart& part);
+    bool SetJoint(std::size_t index, const JointDefinition& joint);
+    void SetSettings(const ControllerSettings& settings);
+    const ControllerSettings& Settings() const { return settings_; }
+
+    const BodyPart& Part(std::size_t index) const;
+    BodyPart& MutablePart(std::size_t index);
+    const JointDefinition& Joint(std::size_t index) const;
+
+    // Capture the current animation pose as the muscle rest pose.
+    void CaptureTargetPose();
+
+    // Adds a world-space impulse (N*s) at the centre of a body segment.
+    bool ApplyImpulse(std::size_t partIndex, const Vec3& impulse);
+
+    // Advances with a fixed 60 Hz accumulator. Returns false for invalid input.
+    bool Step(float frameDelta, StepStats* stats = nullptr);
+
+    bool IsFinite() const;
+    static bool SelfTest();
+
+private:
+    void FixedStep(StepStats& stats);
+    void ApplyMuscleMotors();
+    void IntegrateBodies();
+    void SolveJointAnchors(StepStats& stats);
+    void SolveGroundContacts(StepStats& stats);
+
+    std::array<BodyPart, kPartCount> parts_{};
+    std::array<JointDefinition, kJointCount> joints_{};
+    std::array<Quat, kJointCount> capturedTargets_{};
+    ControllerSettings settings_{};
+    float accumulator_ = 0.0f;
+};
+
+const char* PartName(std::size_t index);
+const std::array<JointDefinition, kJointCount>& DefaultJointLayout();
+
+} // namespace newdoll
