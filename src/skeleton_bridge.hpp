@@ -77,7 +77,12 @@ struct SkeletonProbeDiagnostics {
     SkeletonProbeFailure failure = SkeletonProbeFailure::None;
     std::int32_t failedBoneTag = -1;
     std::int32_t nodeIndex = -1;
+    std::int32_t resolvedNodeTag = -1;
+    std::int32_t hierarchyNodeCount = 0;
+    std::uint32_t hierarchyFlags = 0;
     std::size_t validBoneCount = 0;
+    Vec3 failedMatrixPosition{};
+    Vec3 pedWorldPosition{};
 };
 
 const char* SkeletonProbeFailureName(SkeletonProbeFailure failure);
