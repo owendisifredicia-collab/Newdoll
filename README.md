@@ -13,11 +13,11 @@ This branch contains an independent active-ragdoll controller core and a read-on
 - Mapping from 19 GTA SA HAnim bone tags to 21 controller segments (two segment centres are derived).
 - Read-only HAnim matrix sampler using the pinned AML PSDK. World-space HAnim matrices are inverse-transformed into ped-local space using the ped world matrix; explicit local-space hierarchies are left unchanged.
 - RenderWare basis conversion is explicit and host-tested: matrix columns "right", "up", and "at" represent transformed local +X, +Y (GTA SA forward), and +Z (world-up) axes. Quaternion extraction follows those columns.
-- Optional player-only HAnim diagnostic after PreRenderAfterTest; disabled by default. In world-space mode it logs root-relative and nearest sampled-ancestor relative orientation matrices for all 19 sampled bones. Parent topology is reconstructed from HAnim node indices and PUSH/POP flags, not optional RwFrame attachment pointers. Rows are reference right/forward/up; columns are bone right/forward/up. This remains read-only.
-- To keep Newdoll.log manageable, the 19-bone orientation batch is emitted every third successful diagnostic sample.
+- Optional player-only HAnim diagnostic after PreRenderAfterTest; disabled by default. In world-space mode it logs root-relative and nearest sampled-ancestor relative orientation matrices, complete ped-local / parent-local transforms, and parent-relative segment lengths for all 19 sampled bones. Parent topology is reconstructed from HAnim node indices and PUSH/POP flags, not optional RwFrame attachment pointers. Rows are reference right/forward/up; columns are bone right/forward/up. This remains read-only.
+- To keep Newdoll.log manageable, the 19-bone orientation and transform batches are emitted every third successful diagnostic sample.
 - Host-side controller and skeleton-mapping tests, plus Android ARM64 AML build.
 
-**Important:** this is not yet a playable in-game ragdoll. The diagnostic hook only reads player bone matrices, logs positions, and reports per-bone relative orientations and HAnim parent IDs. Per-ped physics ownership, GTA world/vehicle collision, skeleton write-back, damage reactions, and safe get-up handoff remain pending. The plugin does not modify peds in this build.
+**Important:** this is not yet a playable in-game ragdoll. The diagnostic hook only reads player bone matrices and reports per-bone relative orientations, ped-local transforms, nearest-sampled-parent local transforms, segment lengths, and HAnim parent IDs. Per-ped physics ownership, GTA world/vehicle collision, skeleton write-back, damage reactions, and safe get-up handoff remain pending. The plugin does not modify peds in this build.
 
 ## Target
 
