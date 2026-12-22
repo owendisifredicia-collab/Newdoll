@@ -8,11 +8,60 @@
 #include "src/active_ragdoll.hpp"
 #include "src/skeleton_bridge.hpp"
 
+#include <cstdio>
+#include <ctime>
+#include <string>
+
 MYMODCFG(net.owendisifredicia.newdoll, Newdoll, 0.1, Owen)
+
+namespace {
+FILE* gLogFile = nullptr;
+
+void OpenFileLog()
+{
+    const char* configPath = aml ? aml->GetConfigPath() : nullptr;
+    if (!configPath || !*configPath) {
+        logger->Error("Could not resolve AML config directory; file logging unavailable.");
+        return;
+    }
+
+    const std::string path = std::string(configPath) + "/Newdoll.log";
+    gLogFile = std::fopen(path.c_str(), "a");
+    if (!gLogFile) {
+        logger->Error("Could not open Newdoll.log in AML config directory.");
+        return;
+    }
+
+    std::fprintf(gLogFile, "\n===== Newdoll session started =====\n");
+    std::fflush(gLogFile);
+    logger->Info("File logging enabled: %s", path.c_str());
+}
+
+void LogBoth(const char* format, ...)
+{
+    char message[768];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(message, sizeof(message), format, args);
+    va_end(args);
+
+    logger->Info("%s", message);
+    if (gLogFile) {
+        const std::time_t now = std::time(nullptr);
+        std::tm local{};
+        localtime_r(&now, &local);
+        char stamp[32];
+        std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &local);
+        std::fprintf(gLogFile, "[%s] %s\n", stamp, message);
+        std::fflush(gLogFile);
+    }
+}
+} // namespace
 
 ON_MOD_LOAD()
 {
     logger->SetTag("Newdoll");
+    OpenFileLog();
 
     const bool enabled = cfg->GetBool("enabled", true, "General");
     const bool debug = cfg->GetBool("debug", true, "General");
@@ -21,17 +70,17 @@ ON_MOD_LOAD()
     cfg->Save();
 
     if (!enabled) {
-        logger->Info("Newdoll disabled by configuration.");
+        LogBoth("Newdoll disabled by configuration.");
         return;
     }
 
     if (!newdoll::ActiveRagdollController::SelfTest()) {
-        logger->Error("Active-ragdoll core self-test failed; controller not enabled.");
+        LogBoth("ERROR: Active-ragdoll core self-test failed; controller not enabled.");
         return;
     }
 
-    logger->Info("Active-ragdoll core initialized (21 parts / 20 joints, 60 Hz).");
-    logger->Info("Skeleton sampler is read-only; no physics or matrix write-back is active.");
+    LogBoth("Active-ragdoll core initialized (21 parts / 20 joints, 60 Hz).");
+    LogBoth("Skeleton sampler is read-only; no physics or matrix write-back is active.");
 
     if (probePlayerSkeleton) {
         Events::pedPreRenderEvent += [](CPed* ped) {
@@ -45,7 +94,7 @@ ON_MOD_LOAD()
 
             newdoll::SkeletonPose pose{};
             if (!newdoll::CaptureGtaSaSkeletonPose(ped, pose)) {
-                logger->Info("HAnim probe: no valid player skeleton pose (missing tag or invalid matrix).");
+                LogBoth("HAnim probe: no valid player skeleton pose (missing tag or invalid matrix).");
                 return;
             }
 
@@ -53,19 +102,19 @@ ON_MOD_LOAD()
             const auto& head = pose.parts[12].position;
             const auto& leftFoot = pose.parts[3].position;
             const auto& rightFoot = pose.parts[6].position;
-            logger->Info(
+            LogBoth(
                 "HAnim probe OK (object-space): pelvis %.2f %.2f %.2f | head %.2f %.2f %.2f | feet Z %.2f / %.2f",
                 pelvis.x, pelvis.y, pelvis.z,
                 head.x, head.y, head.z,
                 leftFoot.z, rightFoot.z
             );
         };
-        logger->Info("Player HAnim diagnostic enabled; sampling every 120 player pre-render callbacks.");
+        LogBoth("Player HAnim diagnostic enabled; sampling every 120 player pre-render callbacks.");
     }
 
     if (debug) {
         for (std::size_t i = 0; i < newdoll::kPartCount; ++i) {
-            logger->Info("Part %02u: %s", static_cast<unsigned>(i), newdoll::PartName(i));
+            LogBoth("Part %02u: %s", static_cast<unsigned>(i), newdoll::PartName(i));
         }
     }
 }
