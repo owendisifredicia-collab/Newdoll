@@ -90,7 +90,6 @@ int main() {
 
     // A world-space child 1 unit along a parent's rotated local X axis
     // must return to (1, 0, 0) in parent-local space.
-    const float halfSqrt = std::sqrt(0.5f);
     Transform parentWorld{};
     parentWorld.position = {100.0f, -50.0f, 12.0f};
     parentWorld.rotation = {0.0f, 0.0f, halfSqrt, halfSqrt}; // +90 degrees around Z
