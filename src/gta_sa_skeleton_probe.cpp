@@ -5,10 +5,10 @@
 #include <aml-psdk/renderware/RpClump.h>
 #include <aml-psdk/renderware/RpHAnim.h>
 #include <aml-psdk/renderware/RpSkin.h>
-#include <aml-psdk/renderware/RwFrame.h>
 #include <aml-psdk/renderware/RwMatrix.h>
 
 #include <cmath>
+#include <vector>
 
 namespace newdoll {
 namespace {
@@ -130,6 +130,8 @@ const char* SkeletonProbeFailureName(SkeletonProbeFailure failure) {
         case SkeletonProbeFailure::MissingSkinHierarchy: return "missing-skin-hanim-hierarchy";
         case SkeletonProbeFailure::InvalidHierarchy: return "invalid-hanim-hierarchy";
         case SkeletonProbeFailure::MissingMatrixArray: return "missing-hanim-matrix-array";
+        case SkeletonProbeFailure::MissingNodeInfo: return "missing-hanim-node-info";
+        case SkeletonProbeFailure::InvalidHierarchyTopology: return "invalid-hanim-node-topology";
         case SkeletonProbeFailure::MissingPedMatrix: return "missing-ped-world-matrix";
         case SkeletonProbeFailure::InvalidPedMatrix: return "invalid-ped-world-matrix";
         case SkeletonProbeFailure::MissingBoneTag: return "bone-tag-not-found";
@@ -179,6 +181,10 @@ bool CaptureGtaSaSkeletonPose(
         RecordFailure(report, SkeletonProbeFailure::MissingMatrixArray);
         return false;
     }
+    if (!hierarchy->pNodeInfo) {
+        RecordFailure(report, SkeletonProbeFailure::MissingNodeInfo);
+        return false;
+    }
 
     RwMatrix* matrices = RpHAnimHierarchyGetMatrixArray(hierarchy);
     if (!matrices) {
@@ -223,10 +229,40 @@ bool CaptureGtaSaSkeletonPose(
         report.worldToLocalApplied = true;
     }
 
+    // pFrame is only populated when the HAnim hierarchy is explicitly
+    // attached to its RwFrame tree. The authoritative topology is encoded
+    // by nodeIndex plus PUSH/POP flags in pNodeInfo.
+    const std::size_t hierarchyNodeCount = static_cast<std::size_t>(hierarchy->numNodes);
+    std::vector<RwInt32> topologyIndices(hierarchyNodeCount);
+    std::vector<RwInt32> topologyFlags(hierarchyNodeCount);
+    std::vector<RwInt32> parentByMatrixIndex(hierarchyNodeCount, -2);
+    std::vector<RwInt32> nodeTagByMatrixIndex(hierarchyNodeCount, -1);
+    bool topologyIndicesValid = true;
+    for (std::size_t i = 0; i < hierarchyNodeCount; ++i) {
+        const RpHAnimNodeInfo& node = hierarchy->pNodeInfo[i];
+        topologyIndices[i] = node.nodeIndex;
+        topologyFlags[i] = node.flags;
+        if (node.nodeIndex < 0 ||
+            static_cast<std::size_t>(node.nodeIndex) >= hierarchyNodeCount) {
+            topologyIndicesValid = false;
+            continue;
+        }
+        nodeTagByMatrixIndex[static_cast<std::size_t>(node.nodeIndex)] = node.nodeID;
+    }
+    if (!topologyIndicesValid ||
+        !BuildHAnimParentMap(
+            topologyIndices.data(),
+            topologyFlags.data(),
+            hierarchyNodeCount,
+            parentByMatrixIndex.data(),
+            parentByMatrixIndex.size())) {
+        RecordFailure(report, SkeletonProbeFailure::InvalidHierarchyTopology);
+        return false;
+    }
+
     std::array<Transform, kGtaSaBoneCount> source{};
     std::array<RwInt32, kGtaSaBoneCount> boneMatrixIndices{};
     boneMatrixIndices.fill(-1);
-    std::array<RwFrame*, kGtaSaBoneCount> boneFrames{};
     for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
         const std::int32_t boneTag = static_cast<std::int32_t>(kGtaSaBoneTags[i]);
         const RwInt32 index = RpHAnimIDGetIndex(hierarchy, static_cast<RwInt32>(boneTag));
@@ -258,9 +294,6 @@ bool CaptureGtaSaSkeletonPose(
         }
 
         boneMatrixIndices[i] = index;
-        if (hierarchy->pNodeInfo) {
-            boneFrames[i] = hierarchy->pNodeInfo[index].pFrame;
-        }
 
         // Preserve the original pelvis-only line for easy comparison with old
         // logs; the same tested basis helper now powers all per-bone matrices.
@@ -320,32 +353,40 @@ bool CaptureGtaSaSkeletonPose(
             }
             bone.hasRootRelativeBasis = true;
 
-            // Walk the actual RwFrame parent chain until the closest ancestor
-            // that is also one of the 19 sampled GTA SA bones is found.
-            RwFrame* ancestor = boneFrames[i] ? RwFrameGetParent(boneFrames[i]) : nullptr;
-            std::int32_t parentIndex = -1;
-            for (std::int32_t depth = 0;
-                 ancestor && depth < hierarchy->numNodes;
+            // The node stack map includes every HAnim node, not only the 19
+            // controller tags. Record the direct parent node ID, then walk
+            // through any intermediate nodes to find the nearest sampled bone.
+            std::int32_t ancestorIndex = parentByMatrixIndex[
+                static_cast<std::size_t>(boneMatrixIndices[i])
+            ];
+            if (ancestorIndex >= 0 &&
+                static_cast<std::size_t>(ancestorIndex) < nodeTagByMatrixIndex.size()) {
+                bone.hanimParentNodeTag =
+                    nodeTagByMatrixIndex[static_cast<std::size_t>(ancestorIndex)];
+            }
+
+            for (std::size_t depth = 0;
+                 ancestorIndex >= 0 && depth < hierarchyNodeCount;
                  ++depth) {
+                if (static_cast<std::size_t>(ancestorIndex) >= hierarchyNodeCount) break;
+
+                const std::int32_t ancestorTag =
+                    nodeTagByMatrixIndex[static_cast<std::size_t>(ancestorIndex)];
                 for (std::size_t candidate = 0; candidate < kGtaSaBoneCount; ++candidate) {
-                    if (candidate != i && boneFrames[candidate] == ancestor) {
-                        parentIndex = static_cast<std::int32_t>(candidate);
+                    if (candidate != i && kGtaSaBoneTags[candidate] == ancestorTag) {
+                        bone.parentBoneTag = ancestorTag;
+                        const auto parentAxes =
+                            MatrixAxes(matrices[static_cast<std::size_t>(ancestorIndex)]);
+                        bone.hasParentRelativeBasis = RelativeBasis(
+                            parentAxes,
+                            boneAxes,
+                            bone.parentRelativeBasis
+                        );
                         break;
                     }
                 }
-                if (parentIndex >= 0) break;
-                ancestor = RwFrameGetParent(ancestor);
-            }
-
-            if (parentIndex >= 0) {
-                const std::size_t parent = static_cast<std::size_t>(parentIndex);
-                bone.parentBoneTag = kGtaSaBoneTags[parent];
-                const auto parentAxes = MatrixAxes(matrices[boneMatrixIndices[parent]]);
-                bone.hasParentRelativeBasis = RelativeBasis(
-                    parentAxes,
-                    boneAxes,
-                    bone.parentRelativeBasis
-                );
+                if (bone.hasParentRelativeBasis) break;
+                ancestorIndex = parentByMatrixIndex[static_cast<std::size_t>(ancestorIndex)];
             }
         }
 
