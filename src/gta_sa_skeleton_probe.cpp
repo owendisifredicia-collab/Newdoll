@@ -257,12 +257,20 @@ bool CaptureGtaSaSkeletonPose(
         if (hierarchyIsWorldSpace && i == 0) {
             const RwMatrix& pelvisMatrix = matrices[index];
             report.hasPelvisBasisAlignment = true;
-            report.pelvisRightAlignment =
-                NormalizedBasisDot(pelvisMatrix.right, pedRwMatrix.right);
-            report.pelvisForwardAlignment =
-                NormalizedBasisDot(pelvisMatrix.up, pedRwMatrix.up);
-            report.pelvisUpAlignment =
-                NormalizedBasisDot(pelvisMatrix.at, pedRwMatrix.at);
+            // Relative rotation R = transpose(pedWorldBasis) * pelvisWorldBasis.
+            // Each entry is the dot product of one ped axis (row) and one
+            // pelvis axis (column), expressed in the ped's local basis.
+            report.pelvisRelativeBasis = {{
+                NormalizedBasisDot(pedRwMatrix.right, pelvisMatrix.right),
+                NormalizedBasisDot(pedRwMatrix.right, pelvisMatrix.up),
+                NormalizedBasisDot(pedRwMatrix.right, pelvisMatrix.at),
+                NormalizedBasisDot(pedRwMatrix.up, pelvisMatrix.right),
+                NormalizedBasisDot(pedRwMatrix.up, pelvisMatrix.up),
+                NormalizedBasisDot(pedRwMatrix.up, pelvisMatrix.at),
+                NormalizedBasisDot(pedRwMatrix.at, pelvisMatrix.right),
+                NormalizedBasisDot(pedRwMatrix.at, pelvisMatrix.up),
+                NormalizedBasisDot(pedRwMatrix.at, pelvisMatrix.at)
+            }};
         }
 
         if (hierarchyIsWorldSpace) {
