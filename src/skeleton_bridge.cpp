@@ -1,6 +1,7 @@
 #include "skeleton_bridge.hpp"
 
 #include <cmath>
+#include <vector>
 
 namespace newdoll {
 namespace {
@@ -89,6 +90,58 @@ bool RelativeBasis(
             if (!std::isfinite(value)) return false;
             relativeBasis[row * 3 + column] = value;
         }
+    }
+    return true;
+}
+
+bool BuildHAnimParentMap(
+    const std::int32_t* nodeIndices,
+    const std::int32_t* nodeFlags,
+    std::size_t nodeCount,
+    std::int32_t* parentByMatrixIndex,
+    std::size_t matrixCount) {
+    constexpr std::int32_t kUnassigned = -2;
+    if (!nodeIndices || !nodeFlags || !parentByMatrixIndex ||
+        nodeCount == 0 || nodeCount != matrixCount) {
+        return false;
+    }
+
+    for (std::size_t i = 0; i < matrixCount; ++i) {
+        parentByMatrixIndex[i] = kUnassigned;
+    }
+
+    // RenderWare starts with the transform parent of the hierarchy root on
+    // the stack. PUSH saves the current parent; POP restores it after a leaf.
+    std::vector<std::int32_t> parentStack;
+    parentStack.reserve(nodeCount + 1);
+    parentStack.push_back(-1);
+    std::int32_t currentParent = -1;
+
+    for (std::size_t i = 0; i < nodeCount; ++i) {
+        const std::int32_t matrixIndex = nodeIndices[i];
+        if (matrixIndex < 0 ||
+            static_cast<std::size_t>(matrixIndex) >= matrixCount ||
+            parentByMatrixIndex[matrixIndex] != kUnassigned) {
+            return false;
+        }
+
+        parentByMatrixIndex[matrixIndex] = currentParent;
+
+        if ((nodeFlags[i] & HANIM_PUSH_PARENT_MATRIX) != 0) {
+            parentStack.push_back(currentParent);
+        }
+
+        currentParent = matrixIndex;
+        if ((nodeFlags[i] & HANIM_POP_PARENT_MATRIX) != 0) {
+            if (parentStack.empty()) return false;
+            currentParent = parentStack.back();
+            parentStack.pop_back();
+        }
+    }
+
+    if (!parentStack.empty()) return false;
+    for (std::size_t i = 0; i < matrixCount; ++i) {
+        if (parentByMatrixIndex[i] == kUnassigned) return false;
     }
     return true;
 }
