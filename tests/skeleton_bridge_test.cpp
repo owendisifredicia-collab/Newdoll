@@ -4,6 +4,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <string>
 
 int main() {
     using namespace newdoll;
@@ -14,6 +15,9 @@ int main() {
     assert(kGtaSaBoneTags[5] == BONE_R_CLAVICLE);
     assert(kGtaSaBoneTags[13] == BONE_L_THIGH);
     assert(kGtaSaBoneTags[18] == BONE_R_FOOT);
+    assert(std::string(GtaSaBoneName(BONE_PELVIS)) == "Pelvis");
+    assert(std::string(GtaSaBoneName(BONE_L_FORE_ARM)) == "LeftForearm");
+    assert(std::string(GtaSaBoneName(-1)) == "Unknown");
 
     std::array<Transform, kGtaSaBoneCount> source{};
     for (std::size_t i = 0; i < source.size(); ++i) {
