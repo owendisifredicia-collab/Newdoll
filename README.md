@@ -13,7 +13,7 @@ This branch contains an independent active-ragdoll controller core and a read-on
 - Mapping from 19 GTA SA HAnim bone tags to 21 controller segments (two segment centres are derived).
 - Read-only HAnim matrix sampler using the pinned AML PSDK. World-space HAnim matrices are inverse-transformed into ped-local space using the ped world matrix; explicit local-space hierarchies are left unchanged.
 - RenderWare basis conversion is explicit and host-tested: matrix columns "right", "up", and "at" represent transformed local +X, +Y (GTA SA forward), and +Z (world-up) axes. Quaternion extraction follows those columns.
-- Optional player-only HAnim diagnostic after PreRenderAfterTest; disabled by default. In world-space mode it compares the pelvis right/forward/up basis against the ped CMatrix and logs normalized axis-dot alignment while moving. This is a read-only consistency check, not proof that every animated bone has identical orientation to the ped root.
+- Optional player-only HAnim diagnostic after PreRenderAfterTest; disabled by default. In world-space mode it logs the full 3x3 relative rotation matrix from the ped CMatrix basis to the pelvis basis. Rows are ped right/forward/up; columns are pelvis right/forward/up. Identity means the bases coincide. This is read-only and preserves possible skeletal bind-pose offsets rather than assuming the pelvis axes must equal the ped axes.
 - Host-side controller and skeleton-mapping tests, plus Android ARM64 AML build.
 
 **Important:** this is not yet a playable in-game ragdoll. The diagnostic hook only reads player bone matrices and logs a few positions. Per-ped physics ownership, GTA world/vehicle collision, skeleton write-back, damage reactions, and safe get-up handoff remain pending. The plugin does not modify peds in this build.
@@ -41,4 +41,4 @@ In the generated Newdoll config, set `[Diagnostics]` `probe_player_skeleton=1` t
 
 ## Install status
 
-This milestone validates the controller core, source mapping, PSDK integration, RenderWare basis/quaternion conversion, ABI, and packaging. The in-game pelvis-vs-ped basis comparison still requires samples while idle, walking, running, and turning. Do not install it expecting visible ragdoll behaviour. No physics simulation is connected to a ped and no skeleton write-back is active.
+This milestone validates the controller core, source mapping, PSDK integration, RenderWare basis/quaternion conversion, ABI, and packaging. The full pelvis-relative matrix still requires in-game samples while idle, walking, running, and turning. Do not install it expecting visible ragdoll behaviour. No physics simulation is connected to a ped and no skeleton write-back is active.
