@@ -117,6 +117,15 @@ ON_MOD_LOAD()
                 return;
             }
 
+            if (diagnostics.hasPelvisBasisAlignment) {
+                LogBoth(
+                    "HAnim basis alignment (pelvis vs ped) right/forward/up %.3f %.3f %.3f",
+                    diagnostics.pelvisRightAlignment,
+                    diagnostics.pelvisForwardAlignment,
+                    diagnostics.pelvisUpAlignment
+                );
+            }
+
             const auto& pelvis = pose.parts[0].position;
             const auto& head = pose.parts[12].position;
             const auto& leftFoot = pose.parts[3].position;
