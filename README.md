@@ -12,6 +12,8 @@ This branch contains an independent active-ragdoll controller core and a read-on
 - Joint-anchor positional correction and basic ground-plane contact.
 - Mapping from 19 GTA SA HAnim joint origins to 21 controller segment centres, plus 20 shared joint centres and parent/child-local anchor coordinates.
 - Host-tested controller binding that copies the 21 sampled transforms into controller body parts, transfers all 20 local joint anchors, captures the sampled pose as the initial muscle target, and checks that parent/child anchors reconstruct the same shared points.
+- Per-body capsule axes derived from two local joint anchors on each measured segment; ground collision uses each body's own axis instead of a single hard-coded axis.
+- Initial geometry profile with 16 measured capsule segments and five conservative terminal sphere proxies, plus a provisional 67.5 kg mass distribution. Collision radii/masses are starting estimates, not measured GTA asset data.
 - Optional runtime binding diagnostic (every third successful skeleton sample) to validate the live pose-to-controller conversion without stepping physics or writing to GTA matrices.
 - Read-only HAnim matrix sampler using the pinned AML PSDK. World-space HAnim matrices are inverse-transformed into ped-local space using the ped world matrix; explicit local-space hierarchies are left unchanged.
 - RenderWare basis conversion is explicit and host-tested: matrix columns "right", "up", and "at" represent transformed local +X, +Y (GTA SA forward), and +Z (world-up) axes. Quaternion extraction follows those columns.
