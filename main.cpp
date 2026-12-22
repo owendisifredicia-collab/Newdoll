@@ -118,11 +118,12 @@ ON_MOD_LOAD()
             }
 
             if (diagnostics.hasPelvisBasisAlignment) {
+                const auto& r = diagnostics.pelvisRelativeBasis;
                 LogBoth(
-                    "HAnim basis alignment (pelvis vs ped) right/forward/up %.3f %.3f %.3f",
-                    diagnostics.pelvisRightAlignment,
-                    diagnostics.pelvisForwardAlignment,
-                    diagnostics.pelvisUpAlignment
+                    "HAnim relative basis (rows ped R/F/U; cols pelvis R/F/U): [%.3f %.3f %.3f] [%.3f %.3f %.3f] [%.3f %.3f %.3f]",
+                    r[0], r[1], r[2],
+                    r[3], r[4], r[5],
+                    r[6], r[7], r[8]
                 );
             }
 
