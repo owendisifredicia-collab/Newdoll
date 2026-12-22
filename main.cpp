@@ -130,7 +130,12 @@ ON_MOD_LOAD()
                 );
             }
 
-            if (gLogBoneOrientations && diagnostics.hasBoneOrientationDiagnostics) {
+            static unsigned int boneOrientationSampleCount = 0;
+            const bool logThisBoneSample =
+                gLogBoneOrientations &&
+                diagnostics.hasBoneOrientationDiagnostics &&
+                ((boneOrientationSampleCount++ % 3u) == 0u);
+            if (logThisBoneSample) {
                 for (std::size_t i = 0; i < newdoll::kGtaSaBoneCount; ++i) {
                     const auto& bone = diagnostics.boneOrientations[i];
                     if (!bone.hasRootRelativeBasis) continue;
@@ -144,8 +149,8 @@ ON_MOD_LOAD()
                     if (bone.hasParentRelativeBasis) {
                         const auto& parent = bone.parentRelativeBasis;
                         LogBoth(
-                            "HAnim bone %s tag=%d parent=%s tag=%d | ped [% .3f % .3f % .3f] [% .3f % .3f % .3f] [% .3f % .3f % .3f] | parent [% .3f % .3f % .3f] [% .3f % .3f % .3f] [% .3f % .3f % .3f]",
-                            boneName, bone.boneTag, parentName, bone.parentBoneTag,
+                            "HAnim bone %s tag=%d sampled-parent=%s tag=%d direct-HAnim-parent-nodeID=%d | ped [% .3f % .3f % .3f] [% .3f % .3f % .3f] [% .3f % .3f % .3f] | parent [% .3f % .3f % .3f] [% .3f % .3f % .3f] [% .3f % .3f % .3f]",
+                            boneName, bone.boneTag, parentName, bone.parentBoneTag, bone.hanimParentNodeTag,
                             root[0], root[1], root[2],
                             root[3], root[4], root[5],
                             root[6], root[7], root[8],
@@ -155,8 +160,8 @@ ON_MOD_LOAD()
                         );
                     } else {
                         LogBoth(
-                            "HAnim bone %s tag=%d parent=%s | ped [% .3f % .3f % .3f] [% .3f % .3f % .3f] [% .3f % .3f % .3f] | parent basis unavailable",
-                            boneName, bone.boneTag, parentName,
+                            "HAnim bone %s tag=%d sampled-parent=%s direct-HAnim-parent-nodeID=%d | ped [% .3f % .3f % .3f] [% .3f % .3f % .3f] [% .3f % .3f % .3f] | parent basis unavailable",
+                            boneName, bone.boneTag, parentName, bone.hanimParentNodeTag,
                             root[0], root[1], root[2],
                             root[3], root[4], root[5],
                             root[6], root[7], root[8]
