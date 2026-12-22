@@ -314,8 +314,8 @@ bool CaptureGtaSaSkeletonPose(
         if (std::fabs(localPosition.x) > 1000.0f ||
             std::fabs(localPosition.y) > 1000.0f ||
             std::fabs(localPosition.z) > 1000.0f) {
-            RecordFailure(report, SkeletonProbeFailure::PositionOutOfRange, boneTag, index);
-            if (report.failure == SkeletonProbeFailure::PositionOutOfRange) {
+            if (report.failure == SkeletonProbeFailure::None) {
+                RecordFailure(report, SkeletonProbeFailure::PositionOutOfRange, boneTag, index);
                 report.failedMatrixPosition = localPosition;
                 if (hierarchy->pNodeInfo) {
                     report.resolvedNodeTag = hierarchy->pNodeInfo[index].nodeID;
