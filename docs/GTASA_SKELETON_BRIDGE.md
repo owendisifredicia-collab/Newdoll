@@ -25,13 +25,38 @@ m_apBones array. The adapter resolves every ID through RpHAnimIDGetIndex()
 and checks the returned index against numNodes; it never uses a tag directly
 as a matrix-array offset.
 
-## Mapping to controller segments
+## Mapping to controller segments and joint anchors
 
-Newdoll has 21 body segments while this GTA SA mapping uses 19 source bones.
-Two controller centres are derived without inventing new skeleton nodes:
-Spine2 is the midpoint between Spine1 and Neck, and Chest is the midpoint
-between the two clavicle transforms. Quaternion midpoints use sign-corrected
-normalized linear interpolation.
+The 19 HAnim transforms are treated as joint/pivot origins, not automatically as
+the centres of 21 rigid body segments. The mapper builds segment centres from
+the source pivots:
+
+- Pelvis remains at the pelvis transform.
+- Thigh and shin centres are the midpoints of hip-to-knee and knee-to-ankle.
+  The terminal foot remains at the ankle pivot because no toe/foot-end tag is
+  sampled yet.
+- The pelvis-to-neck torso path runs through Spine1. It is split by arc length
+  into four controller centres: Spine0, Spine1, Spine2 and Chest. The source
+  Spine and Pelvis origins are nearly coincident in the current player log, so
+  their midpoint defines the trunk root rather than a zero-length segment.
+- Neck is the midpoint between Neck and Head pivots; Head remains at its sampled
+  transform.
+- Clavicle, upper-arm and forearm centres are midpoints between adjacent
+  proximal/distal pivots. Terminal hands remain at the wrist pivots because no
+  finger/end-of-hand tag is sampled.
+
+The same 20-link topology used by the controller receives 20 shared joint
+centres. Each centre is expressed twice: once in the parent segment's local
+frame and once in the child segment's local frame. This is the data needed to
+populate `JointDefinition::parentAnchor` and `childAnchor` without confusing
+ped-local coordinates with part-local coordinates.
+
+Neck/Clavicle and Pelvis/Spine origins can coincide in GTA SA. Those are
+recorded as co-located pivots rather than being artificially separated. Hand
+and foot centres are still endpoint approximations, and torso segmentation is
+a procedural four-part fit, not a measured bind pose. Nothing in this stage
+changes the controller's live joint definitions or writes to the game
+skeleton; the anchor map is diagnostic/calibration output only.
 
 ## Sampling and coordinate space
 
@@ -84,9 +109,10 @@ animation flags, or hand animation ownership to Newdoll.
   ancestor is not represented in the 19 sampled tags.
 - Confirm the chosen skin atomic/hierarchy is stable across skin/clothing models.
 - Convert object-space pose and velocity to a consistent world-space solver basis.
-- Build final segment offsets/anchors from verified CJ/NPC proportions. The
-  current parent-relative values are sampled pose offsets, not validated
-  bind-pose joint anchors.
+- Validate the 21 segment-centre and 20 joint-anchor map across idle, walking,
+  running, turning and mirrored poses. Hand/foot endpoints and the procedural
+  torso split remain approximations until verified against model proportions.
+- Build final dimensions and mass distribution from verified CJ/NPC proportions.
 - Implement write-back and native death/ragdoll ownership handoff behind a
   kill-switch only after read-only sampling is proven stable.
 
