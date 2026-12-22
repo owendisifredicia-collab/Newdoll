@@ -25,9 +25,15 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic \
             src/active_ragdoll.cpp tests/core_test.cpp \
             -o newdoll-core-test
+          g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic \
+            src/skeleton_bridge.cpp tests/skeleton_bridge_test.cpp \
+            -o newdoll-skeleton-test
 
       - name: Run controller tests
         run: ./newdoll-core-test
+
+      - name: Run skeleton bridge tests
+        run: ./newdoll-skeleton-test
 
   android-arm64:
     runs-on: ubuntu-latest
@@ -47,6 +53,11 @@ jobs:
             -o aml-template.zip
           unzip -q aml-template.zip
           cp -R AndroidModLoader-main/template_of_mod/mod ./mod
+
+      - name: Fetch pinned AML PSDK
+        run: |
+          git clone --filter=blob:none https://github.com/AndroidModLoader/aml-psdk.git deps/aml-psdk
+          git -C deps/aml-psdk checkout bab55f8278a897785d7a34cf4a1d6e2b4f66a906
 
       - name: Build ARM64 plugin
         run: |
