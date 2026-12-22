@@ -37,9 +37,10 @@ normalized linear interpolation.
 
 The Android-only probe finds a skin HAnim hierarchy on the ped's RenderWare
 clump, reads its matrix array, and extracts transforms for the required tags.
-The returned pose is in ped object space. It is deliberately not converted to
-world space yet; the GTA entity matrix and the exact RenderWare basis convention
-must be checked against a live idle ped before the solver can consume it.
+The returned pose is in ped object space. For the ordinary world-space HAnim
+hierarchy, the ped entity matrix is used to inverse-transform the sampled bone
+matrices into that object space. This is read-only and does not write matrices
+back to the entity or hierarchy.
 
 An optional diagnostic can be enabled with [Diagnostics] probe_player_skeleton=1.
 It listens after CPed::PreRenderAfterTest for the player only and samples once
@@ -56,7 +57,15 @@ mapping and is not used as the authoritative topology. The log also reports
 the immediate HAnim parent node ID. Matrix rows are the reference
 right/forward/up axes and columns are the bone right/forward/up axes. Local-space
 hierarchies skip these root-relative diagnostics until their transform
-composition is implemented. These diagnostics remain read-only.
+composition is implemented.
+
+The same sample records each bone's complete ped-local transform and, when a
+sampled ancestor exists, its complete transform in that ancestor's local space.
+The log includes relative position, quaternion, and Euclidean parent-relative
+segment length. These offsets are calculated from the original world-space
+HAnim transforms before ped-root removal, so common world translation and
+rotation should cancel out. They are calibration observations, not a bind pose
+or finalized physics-joint anchor. All sampling and logging remain read-only.
 
 The sampler is read-only. It does not call UpdateRpHAnim, call
 GetBonePosition(updateSkinBones=true), edit HAnim matrices, touch the ped's
@@ -67,12 +76,17 @@ animation flags, or hand animation ownership to Newdoll.
 - Enable the optional diagnostic on GTA SA 2.10 ARM64 and confirm it logs valid
   player poses without a crash.
 - Runtime-check every bone's ped-root and nearest sampled-parent relative
-  orientation on a live standing, walking, running, and mirrored limb pose.
+  orientation and transform on standing, walking, running, turning, and mirrored
+  limb poses.
+- Confirm parent-relative segment lengths remain stable across those poses and
+  character movement; investigate any drift before treating them as joint offsets.
 - Confirm the actual HAnim frame parent chain and any bones whose nearest
   ancestor is not represented in the 19 sampled tags.
 - Confirm the chosen skin atomic/hierarchy is stable across skin/clothing models.
 - Convert object-space pose and velocity to a consistent world-space solver basis.
-- Build segment offsets/anchors from actual CJ/NPC proportions.
+- Build final segment offsets/anchors from verified CJ/NPC proportions. The
+  current parent-relative values are sampled pose offsets, not validated
+  bind-pose joint anchors.
 - Implement write-back and native death/ragdoll ownership handoff behind a
   kill-switch only after read-only sampling is proven stable.
 
