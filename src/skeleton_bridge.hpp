@@ -54,6 +54,14 @@ bool BuildSkeletonPose(
     const std::array<Transform, kGtaSaBoneCount>& source,
     SkeletonPose& output);
 
+// Convert RenderWare's right/up/at basis vectors (matrix columns) into a
+// normalized quaternion. In GTA SA, CMatrix::GetForward() is its "up" member.
+bool QuaternionFromBasis(
+    const Vec3& right,
+    const Vec3& up,
+    const Vec3& at,
+    Quat& rotation);
+
 // Convert a world-space bone transform into the local space of its parent.
 // Both transforms must contain finite positions and normalized rotations.
 bool WorldToLocalTransform(
@@ -90,6 +98,10 @@ struct SkeletonProbeDiagnostics {
     std::int32_t hierarchyNodeCount = 0;
     std::uint32_t hierarchyFlags = 0;
     bool worldToLocalApplied = false;
+    bool hasPelvisBasisAlignment = false;
+    float pelvisRightAlignment = 0.0f;
+    float pelvisForwardAlignment = 0.0f;
+    float pelvisUpAlignment = 0.0f;
     std::size_t validBoneCount = 0;
     Vec3 failedMatrixPosition{};
     Vec3 pedWorldPosition{};
