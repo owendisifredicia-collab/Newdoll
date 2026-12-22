@@ -97,10 +97,11 @@ ON_MOD_LOAD()
             newdoll::SkeletonProbeDiagnostics diagnostics{};
             if (!newdoll::CaptureGtaSaSkeletonPose(ped, pose, &diagnostics)) {
                 LogBoth(
-                    "HAnim probe FAILED: %s | valid bones %u/%u | tag %d | index %d | nodeID %d | hierarchy flags 0x%X nodes %d | matrix pos %.2f %.2f %.2f | ped pos %.2f %.2f %.2f",
+                    "HAnim probe FAILED: %s | valid bones %u/%u | world-to-local %d | tag %d | index %d | nodeID %d | hierarchy flags 0x%X nodes %d | local/raw matrix pos %.2f %.2f %.2f | ped pos %.2f %.2f %.2f",
                     newdoll::SkeletonProbeFailureName(diagnostics.failure),
                     static_cast<unsigned>(diagnostics.validBoneCount),
                     static_cast<unsigned>(newdoll::kGtaSaBoneCount),
+                    diagnostics.worldToLocalApplied ? 1 : 0,
                     diagnostics.failedBoneTag,
                     diagnostics.nodeIndex,
                     diagnostics.resolvedNodeTag,
@@ -121,9 +122,10 @@ ON_MOD_LOAD()
             const auto& leftFoot = pose.parts[3].position;
             const auto& rightFoot = pose.parts[6].position;
             LogBoth(
-                "HAnim probe OK (object-space, %u/%u bones): pelvis %.2f %.2f %.2f | head %.2f %.2f %.2f | feet Z %.2f / %.2f",
+                "HAnim probe OK (ped-local, %u/%u bones, world-to-local %d): pelvis %.2f %.2f %.2f | head %.2f %.2f %.2f | feet Z %.2f / %.2f",
                 static_cast<unsigned>(diagnostics.validBoneCount),
                 static_cast<unsigned>(newdoll::kGtaSaBoneCount),
+                diagnostics.worldToLocalApplied ? 1 : 0,
                 pelvis.x, pelvis.y, pelvis.z,
                 head.x, head.y, head.z,
                 leftFoot.z, rightFoot.z
