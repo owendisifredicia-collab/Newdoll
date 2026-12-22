@@ -99,9 +99,9 @@ struct SkeletonProbeDiagnostics {
     std::uint32_t hierarchyFlags = 0;
     bool worldToLocalApplied = false;
     bool hasPelvisBasisAlignment = false;
-    float pelvisRightAlignment = 0.0f;
-    float pelvisForwardAlignment = 0.0f;
-    float pelvisUpAlignment = 0.0f;
+    // Row-major relative matrix: rows are ped right/forward/up; columns are
+    // pelvis right/forward/up. Identity means both bases coincide.
+    std::array<float, 9> pelvisRelativeBasis{};
     std::size_t validBoneCount = 0;
     Vec3 failedMatrixPosition{};
     Vec3 pedWorldPosition{};
