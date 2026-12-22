@@ -167,6 +167,30 @@ ON_MOD_LOAD()
                             root[6], root[7], root[8]
                         );
                     }
+
+                    if (bone.hasPedLocalTransform && bone.hasParentLocalTransform) {
+                        const auto& rp = bone.pedLocalPosition;
+                        const auto& rq = bone.pedLocalRotation;
+                        const auto& pp = bone.parentLocalPosition;
+                        const auto& pq = bone.parentLocalRotation;
+                        LogBoth(
+                            "HAnim transform %s: ped-local p[% .3f % .3f % .3f] q[% .3f % .3f % .3f % .3f] | relative-to %s p[% .3f % .3f % .3f] q[% .3f % .3f % .3f % .3f] len=%.3f",
+                            boneName,
+                            rp.x, rp.y, rp.z, rq.x, rq.y, rq.z, rq.w,
+                            parentName,
+                            pp.x, pp.y, pp.z, pq.x, pq.y, pq.z, pq.w,
+                            bone.parentSegmentLength
+                        );
+                    } else if (bone.hasPedLocalTransform) {
+                        const auto& rp = bone.pedLocalPosition;
+                        const auto& rq = bone.pedLocalRotation;
+                        LogBoth(
+                            "HAnim transform %s: ped-local p[% .3f % .3f % .3f] q[% .3f % .3f % .3f % .3f] | sampled-parent transform unavailable",
+                            boneName, rp.x, rp.y, rp.z, rq.x, rq.y, rq.z, rq.w
+                        );
+                    } else {
+                        LogBoth("HAnim transform %s unavailable.", boneName);
+                    }
                 }
             } else if (gLogBoneOrientations && !diagnostics.hasBoneOrientationDiagnostics) {
                 LogBoth("HAnim per-bone relative orientation unavailable (hierarchy is not world-space or basis validation failed).");
