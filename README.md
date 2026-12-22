@@ -4,7 +4,7 @@ Experimental active-ragdoll port for GTA San Andreas Android 2.10 ARM64 using An
 
 ## Current build stage
 
-This branch contains an independent active-ragdoll controller core and a first read-only GTA SA skeleton bridge:
+This branch contains an independent active-ragdoll controller core and a read-only GTA SA skeleton bridge:
 
 - 21 controller body segments and 20 parent/child joints.
 - Per-joint angular PD muscle drive with stiffness, damping, and torque cap.
@@ -12,9 +12,10 @@ This branch contains an independent active-ragdoll controller core and a first r
 - Joint-anchor positional correction and basic ground-plane contact.
 - Mapping from 19 GTA SA HAnim bone tags to 21 controller segments (two segment centres are derived).
 - Read-only HAnim matrix sampler using the pinned AML PSDK.
+- Optional player-only HAnim diagnostic after PreRenderAfterTest; disabled by default.
 - Host-side controller and skeleton-mapping tests, plus Android ARM64 AML build.
 
-**Important:** this is not yet a playable in-game ragdoll. The sampler is compiled but not attached to a ped/render hook. World-space conversion, per-ped physics ownership, GTA world/vehicle collision, skeleton write-back, damage reactions, and safe get-up handoff remain pending. The plugin does not modify peds in this build.
+**Important:** this is not yet a playable in-game ragdoll. The diagnostic hook only reads player bone matrices and logs a few positions. World-space conversion, per-ped physics ownership, GTA world/vehicle collision, skeleton write-back, damage reactions, and safe get-up handoff remain pending. The plugin does not modify peds in this build.
 
 ## Target
 
@@ -33,6 +34,10 @@ The source-bone tag map is documented in `docs/GTASA_SKELETON_BRIDGE.md`. Bone t
 
 GitHub Actions runs host-side controller/mapping tests and builds `libs/arm64-v8a/libNewdoll.so` with the Android NDK. The workflow uploads the library as the `Newdoll-AML-ARM64` artifact.
 
+## Diagnostic config
+
+In the generated Newdoll config, set `[Diagnostics]` `probe_player_skeleton=1` to sample the player skeleton read-only. It logs one sample every 120 player pre-render callbacks. Leave this disabled for normal use until you want to inspect the HAnim bridge.
+
 ## Install status
 
-This milestone validates the controller core, source mapping, PSDK integration, ABI, and packaging. Do not install it expecting visible ragdoll behaviour. No game hook or ped write-back is enabled yet.
+This milestone validates the controller core, source mapping, PSDK integration, ABI, and packaging. Do not install it expecting visible ragdoll behaviour. No physics simulation is connected to a ped and no skeleton write-back is active.
