@@ -46,6 +46,31 @@ int main() {
     source[2].position.x = std::numeric_limits<float>::quiet_NaN();
     assert(!BuildSkeletonPose(source, rejected));
 
+    // A world-space child 1 unit along a parent's rotated local X axis
+    // must return to (1, 0, 0) in parent-local space.
+    const float halfSqrt = std::sqrt(0.5f);
+    Transform parentWorld{};
+    parentWorld.position = {100.0f, -50.0f, 12.0f};
+    parentWorld.rotation = {0.0f, 0.0f, halfSqrt, halfSqrt}; // +90 degrees around Z
+
+    Transform childWorld{};
+    childWorld.position = {100.0f, -49.0f, 12.0f};
+    childWorld.rotation = parentWorld.rotation;
+
+    Transform childLocal{};
+    assert(WorldToLocalTransform(childWorld, parentWorld, childLocal));
+    assert(std::fabs(childLocal.position.x - 1.0f) < 1.0e-4f);
+    assert(std::fabs(childLocal.position.y) < 1.0e-4f);
+    assert(std::fabs(childLocal.position.z) < 1.0e-4f);
+    assert(std::fabs(childLocal.rotation.x) < 1.0e-4f);
+    assert(std::fabs(childLocal.rotation.y) < 1.0e-4f);
+    assert(std::fabs(childLocal.rotation.z) < 1.0e-4f);
+    assert(std::fabs(childLocal.rotation.w - 1.0f) < 1.0e-4f);
+
+    Transform invalidWorld = childWorld;
+    invalidWorld.rotation = {0.0f, 0.0f, 0.0f, 0.0f};
+    assert(!WorldToLocalTransform(invalidWorld, parentWorld, childLocal));
+
     std::cout << "Newdoll skeleton bridge tests passed: 19 tags mapped to 21 controller parts.\n";
     return 0;
 }
