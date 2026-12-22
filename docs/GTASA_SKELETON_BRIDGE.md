@@ -46,6 +46,17 @@ It listens after CPed::PreRenderAfterTest for the player only and samples once
 per 120 player pre-render callbacks. This is a diagnostic hook, not a physics
 hook. It logs whether the source pose is valid plus a few object-space points.
 
+With log_bone_orientations=1 (default), each successful world-space sample also
+logs a 3x3 orientation matrix for every one of the 19 source bones relative to
+the ped root, plus a second 3x3 matrix relative to the nearest ancestor frame
+that is also one of those 19 sampled bones. Ancestors are discovered by walking
+the actual RwFrame parent chain and matching frame pointers; the probe does not
+assume a hand-authored bone-parent table. The matrix rows are the reference
+right/forward/up axes and columns are the bone right/forward/up axes. A missing
+sampled ancestor is logged as parent-basis unavailable. Local-space hierarchies
+skip these root-relative diagnostics until their transform composition is
+implemented. These diagnostics remain read-only.
+
 The sampler is read-only. It does not call UpdateRpHAnim, call
 GetBonePosition(updateSkinBones=true), edit HAnim matrices, touch the ped's
 animation flags, or hand animation ownership to Newdoll.
@@ -54,8 +65,10 @@ animation flags, or hand animation ownership to Newdoll.
 
 - Enable the optional diagnostic on GTA SA 2.10 ARM64 and confirm it logs valid
   player poses without a crash.
-- Runtime-check matrix handedness and basis/quaternion convention on a live
-  standing and mirrored limb pose.
+- Runtime-check every bone's ped-root and nearest sampled-parent relative
+  orientation on a live standing, walking, running, and mirrored limb pose.
+- Confirm the actual HAnim frame parent chain and any bones whose nearest
+  ancestor is not represented in the 19 sampled tags.
 - Confirm the chosen skin atomic/hierarchy is stable across skin/clothing models.
 - Convert object-space pose and velocity to a consistent world-space solver basis.
 - Build segment offsets/anchors from actual CJ/NPC proportions.
