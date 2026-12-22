@@ -1,0 +1,51 @@
+#include "../src/skeleton_bridge.hpp"
+
+#include <cassert>
+#include <cmath>
+#include <iostream>
+#include <limits>
+
+int main() {
+    using namespace newdoll;
+
+    assert(kGtaSaBoneCount == 19);
+    assert(kPartCount == 21);
+    assert(kGtaSaBoneTags[0] == BONE_PELVIS);
+    assert(kGtaSaBoneTags[5] == BONE_R_CLAVICLE);
+    assert(kGtaSaBoneTags[13] == BONE_L_THIGH);
+    assert(kGtaSaBoneTags[18] == BONE_R_FOOT);
+
+    std::array<Transform, kGtaSaBoneCount> source{};
+    for (std::size_t i = 0; i < source.size(); ++i) {
+        source[i].position = {
+            static_cast<float>(i),
+            static_cast<float>(i * 2),
+            static_cast<float>(i * 3)
+        };
+        source[i].rotation = {};
+    }
+
+    SkeletonPose pose{};
+    assert(BuildSkeletonPose(source, pose));
+    assert(pose.valid);
+    assert(pose.parts[0].position.x == 0.0f); // pelvis
+    assert(pose.parts[1].position.x == 13.0f); // left thigh
+    assert(pose.parts[4].position.x == 16.0f); // right thigh
+    assert(pose.parts[7].position.x == 1.0f); // spine
+    assert(pose.parts[9].position.x == 2.5f); // virtual mid-spine
+    assert(pose.parts[10].position.x == 7.0f); // virtual chest midpoint
+    assert(pose.parts[16].position.x == 12.0f); // left hand
+    assert(pose.parts[20].position.x == 8.0f); // right hand
+
+    source[0].rotation = {0.0f, 0.0f, 0.0f, 0.0f};
+    SkeletonPose rejected{};
+    assert(!BuildSkeletonPose(source, rejected));
+    assert(!rejected.valid);
+
+    source[0].rotation = {};
+    source[2].position.x = std::numeric_limits<float>::quiet_NaN();
+    assert(!BuildSkeletonPose(source, rejected));
+
+    std::cout << "Newdoll skeleton bridge tests passed: 19 tags mapped to 21 controller parts.\n";
+    return 0;
+}
