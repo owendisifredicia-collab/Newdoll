@@ -12,6 +12,11 @@ namespace newdoll {
 
 constexpr std::size_t kGtaSaBoneCount = 19;
 
+enum HAnimNodeMatrixFlag : std::int32_t {
+    HANIM_POP_PARENT_MATRIX = 0x01,
+    HANIM_PUSH_PARENT_MATRIX = 0x02
+};
+
 // GTA SA HAnim bone tags (eBoneTag), not PedNode array indices.
 enum GtaSaBoneTag : std::int32_t {
     BONE_PELVIS = 1,
@@ -69,6 +74,15 @@ bool RelativeBasis(
     const std::array<Vec3, 3>& targetAxes,
     std::array<float, 9>& relativeBasis);
 
+// Reconstruct HAnim topology from RpHAnimNodeInfo traversal flags.
+// nodeIndices[i] is the matrix-array index represented by node i.
+bool BuildHAnimParentMap(
+    const std::int32_t* nodeIndices,
+    const std::int32_t* nodeFlags,
+    std::size_t nodeCount,
+    std::int32_t* parentByMatrixIndex,
+    std::size_t matrixCount);
+
 // Convert a world-space bone transform into the local space of its parent.
 // Both transforms must contain finite positions and normalized rotations.
 bool WorldToLocalTransform(
@@ -83,6 +97,8 @@ enum class SkeletonProbeFailure : std::uint8_t {
     MissingSkinHierarchy,
     InvalidHierarchy,
     MissingMatrixArray,
+    MissingNodeInfo,
+    InvalidHierarchyTopology,
     MissingPedMatrix,
     InvalidPedMatrix,
     MissingBoneTag,
@@ -99,7 +115,10 @@ enum class SkeletonProbeFailure : std::uint8_t {
 
 struct SkeletonBoneOrientationDiagnostics {
     std::int32_t boneTag = -1;
+    // Nearest ancestor represented in the 19-bone sample set.
     std::int32_t parentBoneTag = -1;
+    // Immediate parent node from the full HAnim topology, if any.
+    std::int32_t hanimParentNodeTag = -1;
     bool hasRootRelativeBasis = false;
     bool hasParentRelativeBasis = false;
     std::array<float, 9> rootRelativeBasis{};
