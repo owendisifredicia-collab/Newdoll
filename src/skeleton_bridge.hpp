@@ -48,8 +48,18 @@ constexpr std::array<std::int32_t, kGtaSaBoneCount> kGtaSaBoneTags = {
     BONE_R_THIGH, BONE_R_CALF, BONE_R_FOOT
 };
 
+struct SkeletonJointAnchor {
+    // Shared joint centre in ped-local coordinates.
+    Vec3 position{};
+    // The same centre expressed in the connected parts' local frames.
+    Vec3 parentLocal{};
+    Vec3 childLocal{};
+    bool valid = false;
+};
+
 struct SkeletonPose {
     std::array<Transform, kPartCount> parts{};
+    std::array<SkeletonJointAnchor, kJointCount> jointAnchors{};
     bool valid = false;
 };
 
