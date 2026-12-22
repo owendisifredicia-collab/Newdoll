@@ -26,7 +26,7 @@ jobs:
             src/active_ragdoll.cpp tests/core_test.cpp \
             -o newdoll-core-test
           g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic \
-            src/skeleton_bridge.cpp tests/skeleton_bridge_test.cpp \
+            src/active_ragdoll.cpp src/skeleton_bridge.cpp tests/skeleton_bridge_test.cpp \
             -o newdoll-skeleton-test
 
       - name: Run controller tests
