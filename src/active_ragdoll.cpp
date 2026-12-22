@@ -8,7 +8,6 @@ namespace newdoll {
 namespace {
 
 constexpr float kEpsilon = 1.0e-6f;
-constexpr float kPi = 3.14159265358979323846f;
 
 Vec3 Add(const Vec3& a, const Vec3& b) {
     return {a.x + b.x, a.y + b.y, a.z + b.z};
@@ -29,10 +28,6 @@ Vec3 Cross(const Vec3& a, const Vec3& b) {
 }
 float LengthSquared(const Vec3& v) { return Dot(v, v); }
 float Length(const Vec3& v) { return std::sqrt(LengthSquared(v)); }
-Vec3 Normalize(const Vec3& v) {
-    const float len = Length(v);
-    return len > kEpsilon ? Mul(v, 1.0f / len) : Vec3{};
-}
 Vec3 ClampMagnitude(const Vec3& v, float maximum) {
     const float lenSq = LengthSquared(v);
     if (lenSq <= maximum * maximum) return v;
