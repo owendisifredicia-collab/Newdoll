@@ -11,13 +11,15 @@ This branch contains an independent active-ragdoll controller core and a read-on
 - Fixed 60 Hz accumulator and bounded substeps.
 - Joint-anchor positional correction and basic ground-plane contact.
 - Mapping from 19 GTA SA HAnim joint origins to 21 controller segment centres, plus 20 shared joint centres and parent/child-local anchor coordinates.
+- Host-tested controller binding that copies the 21 sampled transforms into controller body parts, transfers all 20 local joint anchors, captures the sampled pose as the initial muscle target, and checks that parent/child anchors reconstruct the same shared points.
+- Optional runtime binding diagnostic (every third successful skeleton sample) to validate the live pose-to-controller conversion without stepping physics or writing to GTA matrices.
 - Read-only HAnim matrix sampler using the pinned AML PSDK. World-space HAnim matrices are inverse-transformed into ped-local space using the ped world matrix; explicit local-space hierarchies are left unchanged.
 - RenderWare basis conversion is explicit and host-tested: matrix columns "right", "up", and "at" represent transformed local +X, +Y (GTA SA forward), and +Z (world-up) axes. Quaternion extraction follows those columns.
 - Optional player-only HAnim diagnostic after PreRenderAfterTest; disabled by default. In world-space mode it logs root-relative and nearest sampled-ancestor relative orientation matrices, complete ped-local / parent-local transforms, and parent-relative segment lengths for all 19 sampled bones. Parent topology is reconstructed from HAnim node indices and PUSH/POP flags, not optional RwFrame attachment pointers. Rows are reference right/forward/up; columns are bone right/forward/up. This remains read-only.
 - To keep Newdoll.log manageable, the 19-bone orientation and transform batches are emitted every third successful diagnostic sample.
 - Host-side controller and skeleton-mapping tests, plus Android ARM64 AML build.
 
-**Important:** this is not yet a playable in-game ragdoll. The diagnostic hook only reads player bone matrices and reports per-bone relative orientations, ped-local transforms, nearest-sampled-parent local transforms, segment lengths, HAnim parent IDs, and all 20 joint centres with parent/child-local anchors. Per-ped physics ownership, GTA world/vehicle collision, skeleton write-back, damage reactions, and safe get-up handoff remain pending. The plugin does not modify peds in this build.
+**Important:** this is not yet a playable in-game ragdoll. The diagnostic hook reads player bone matrices, builds a temporary controller calibration snapshot, and reports per-bone relative orientations, ped-local transforms, nearest-sampled-parent local transforms, segment lengths, HAnim parent IDs, and all 20 joint centres with parent/child-local anchors. The calibration snapshot does not advance physics and is not retained as a live per-ped simulation. Per-ped physics ownership, GTA world/vehicle collision, skeleton write-back, damage reactions, and safe get-up handoff remain pending. The plugin does not modify peds in this build.
 
 ## Target
 
@@ -38,8 +40,8 @@ GitHub Actions runs host-side controller/mapping tests and builds `libs/arm64-v8
 
 ## Diagnostic config
 
-In the generated Newdoll config, set `[Diagnostics]` `probe_player_skeleton=1` to sample the player skeleton read-only. It logs one sample every 120 player pre-render callbacks. `log_bone_orientations=1` logs the per-bone root-relative and nearest sampled-parent-relative matrices (default on when the probe is enabled). Leave the probe disabled for normal use until you want to inspect the HAnim bridge.
+In the generated Newdoll config, set `[Diagnostics]` `probe_player_skeleton=1` to sample the player skeleton read-only. It logs one sample every 120 player pre-render callbacks. `log_bone_orientations=1` logs the per-bone root-relative and nearest sampled-parent-relative matrices; `log_joint_anchors=1` logs the 20 shared anchors; and `log_controller_binding=1` checks the pose-to-controller binding every third successful sample. All diagnostics are read-only with respect to the game and do not call the physics step.
 
 ## Install status
 
-This milestone validates the controller core, source mapping, PSDK integration, RenderWare basis/quaternion conversion, ABI, and packaging. The new per-bone root-relative and discovered-parent-relative matrices still require in-game review while idle, walking, running, and turning. Do not install it expecting visible ragdoll behaviour. No physics simulation is connected to a ped and no skeleton write-back is active.
+This milestone validates the controller core, source mapping, PSDK integration, RenderWare basis/quaternion conversion, controller pose/anchor binding, ABI, and packaging. The per-bone diagnostics and live controller-binding residuals still require in-game review while idle, walking, running, turning, and mirrored poses. Do not install it expecting visible ragdoll behaviour. The plugin does not call the controller physics step, retain a live per-ped simulation, or write matrices back to the game.
