@@ -53,6 +53,82 @@ Transform Midpoint(const Transform& a, const Transform& b) {
     return result;
 }
 
+float Distance(const Vec3& a, const Vec3& b) {
+    const float x = a.x - b.x;
+    const float y = a.y - b.y;
+    const float z = a.z - b.z;
+    return std::sqrt(x*x + y*y + z*z);
+}
+
+Transform Interpolate(const Transform& a, const Transform& b, float t) {
+    Transform result{};
+    result.position = {
+        a.position.x + (b.position.x - a.position.x) * t,
+        a.position.y + (b.position.y - a.position.y) * t,
+        a.position.z + (b.position.z - a.position.z) * t
+    };
+    result.rotation = Nlerp(a.rotation, b.rotation, t);
+    return result;
+}
+
+// Sample the torso centreline by arc length. The source skeleton has only two
+// non-zero intervals between pelvis, Spine1 and Neck; the controller has four
+// torso segments.
+bool SampleTorsoCurve(
+    const Transform& pelvis,
+    const Transform& spine1,
+    const Transform& neck,
+    float fraction,
+    Transform& result) {
+    const float firstLength = Distance(pelvis.position, spine1.position);
+    const float secondLength = Distance(spine1.position, neck.position);
+    const float totalLength = firstLength + secondLength;
+    if (!std::isfinite(totalLength) || totalLength <= 1.0e-4f) return false;
+
+    const float clampedFraction = std::max(0.0f, std::min(1.0f, fraction));
+    const float distanceAlong = totalLength * clampedFraction;
+    if (firstLength > 1.0e-5f && distanceAlong <= firstLength) {
+        result = Interpolate(pelvis, spine1, distanceAlong / firstLength);
+        return true;
+    }
+    if (secondLength <= 1.0e-5f) {
+        result = spine1;
+        return true;
+    }
+    const float secondDistance = std::max(0.0f, distanceAlong - firstLength);
+    result = Interpolate(
+        spine1, neck, std::min(1.0f, secondDistance / secondLength));
+    return true;
+}
+
+bool PointToLocal(const Vec3& point, const Transform& frame, Vec3& local) {
+    if (!IsFinite(point) || !IsValidTransform(frame)) return false;
+    const Quat normalized = Normalize(frame.rotation);
+    const Quat inverse{-normalized.x, -normalized.y, -normalized.z, normalized.w};
+    const Vec3 offset{
+        point.x - frame.position.x,
+        point.y - frame.position.y,
+        point.z - frame.position.z
+    };
+    const Vec3 qv{inverse.x, inverse.y, inverse.z};
+    const Vec3 cross1{
+        qv.y*offset.z - qv.z*offset.y,
+        qv.z*offset.x - qv.x*offset.z,
+        qv.x*offset.y - qv.y*offset.x
+    };
+    const Vec3 cross2{
+        qv.y*cross1.z - qv.z*cross1.y,
+        qv.z*cross1.x - qv.x*cross1.z,
+        qv.x*cross1.y - qv.y*cross1.x
+    };
+    local = {
+        offset.x + 2.0f*(inverse.w*cross1.x + cross2.x),
+        offset.y + 2.0f*(inverse.w*cross1.y + cross2.y),
+        offset.z + 2.0f*(inverse.w*cross1.z + cross2.z)
+    };
+    return IsFinite(local);
+}
+
 } // namespace
 
 bool RelativeBasis(
@@ -227,48 +303,87 @@ bool BuildSkeletonPose(
     }
 
     // Source index lookup follows kGtaSaBoneTags.
-    constexpr std::size_t pelvis = 0;
-    constexpr std::size_t spine = 1;
-    constexpr std::size_t spine1 = 2;
-    constexpr std::size_t neck = 3;
-    constexpr std::size_t head = 4;
-    constexpr std::size_t rightClavicle = 5;
-    constexpr std::size_t rightUpperArm = 6;
-    constexpr std::size_t rightForeArm = 7;
-    constexpr std::size_t rightHand = 8;
-    constexpr std::size_t leftClavicle = 9;
-    constexpr std::size_t leftUpperArm = 10;
-    constexpr std::size_t leftForeArm = 11;
-    constexpr std::size_t leftHand = 12;
-    constexpr std::size_t leftThigh = 13;
-    constexpr std::size_t leftCalf = 14;
-    constexpr std::size_t leftFoot = 15;
-    constexpr std::size_t rightThigh = 16;
-    constexpr std::size_t rightCalf = 17;
-    constexpr std::size_t rightFoot = 18;
+    constexpr std::size_t pelvis = 0, spine = 1, spine1 = 2, neck = 3, head = 4;
+    constexpr std::size_t rightClavicle = 5, rightUpperArm = 6, rightForeArm = 7;
+    constexpr std::size_t rightHand = 8, leftClavicle = 9, leftUpperArm = 10;
+    constexpr std::size_t leftForeArm = 11, leftHand = 12, leftThigh = 13;
+    constexpr std::size_t leftCalf = 14, leftFoot = 15, rightThigh = 16;
+    constexpr std::size_t rightCalf = 17, rightFoot = 18;
+
+    // GTA SA HAnim transforms are treated as joint/pivot origins, not body
+    // centres. Build the 21 controller segments between those shared pivots.
+    const Transform torsoStart = Midpoint(source[pelvis], source[spine]);
+    std::array<Transform, 5> torsoJoints{};
+    for (std::size_t i = 0; i < torsoJoints.size(); ++i) {
+        if (!SampleTorsoCurve(
+                torsoStart, source[spine1], source[neck],
+                static_cast<float>(i) / 4.0f, torsoJoints[i])) {
+            output = {};
+            return false;
+        }
+    }
 
     auto& p = output.parts;
     p[0] = source[pelvis];
-    p[1] = source[leftThigh];
-    p[2] = source[leftCalf];
-    p[3] = source[leftFoot];
-    p[4] = source[rightThigh];
-    p[5] = source[rightCalf];
-    p[6] = source[rightFoot];
-    p[7] = source[spine];
-    p[8] = source[spine1];
-    p[9] = Midpoint(source[spine1], source[neck]);
-    p[10] = Midpoint(source[rightClavicle], source[leftClavicle]);
-    p[11] = source[neck];
+    p[1] = Midpoint(source[leftThigh], source[leftCalf]);
+    p[2] = Midpoint(source[leftCalf], source[leftFoot]);
+    p[3] = source[leftFoot]; // ankle pivot; toe endpoint is not sampled
+    p[4] = Midpoint(source[rightThigh], source[rightCalf]);
+    p[5] = Midpoint(source[rightCalf], source[rightFoot]);
+    p[6] = source[rightFoot]; // ankle pivot; toe endpoint is not sampled
+
+    // Four arc-length torso segment centres: Spine0, Spine1, Spine2, Chest.
+    p[7] = Interpolate(torsoJoints[0], torsoJoints[1], 0.5f);
+    p[8] = Interpolate(torsoJoints[1], torsoJoints[2], 0.5f);
+    p[9] = Interpolate(torsoJoints[2], torsoJoints[3], 0.5f);
+    p[10] = Interpolate(torsoJoints[3], torsoJoints[4], 0.5f);
+    p[11] = Midpoint(source[neck], source[head]);
     p[12] = source[head];
-    p[13] = source[leftClavicle];
-    p[14] = source[leftUpperArm];
-    p[15] = source[leftForeArm];
-    p[16] = source[leftHand];
-    p[17] = source[rightClavicle];
-    p[18] = source[rightUpperArm];
-    p[19] = source[rightForeArm];
-    p[20] = source[rightHand];
+
+    p[13] = Midpoint(source[leftClavicle], source[leftUpperArm]);
+    p[14] = Midpoint(source[leftUpperArm], source[leftForeArm]);
+    p[15] = Midpoint(source[leftForeArm], source[leftHand]);
+    p[16] = source[leftHand]; // wrist pivot; hand end is not sampled
+    p[17] = Midpoint(source[rightClavicle], source[rightUpperArm]);
+    p[18] = Midpoint(source[rightUpperArm], source[rightForeArm]);
+    p[19] = Midpoint(source[rightForeArm], source[rightHand]);
+    p[20] = source[rightHand]; // wrist pivot; hand end is not sampled
+
+    // These 20 points follow DefaultJointLayout()'s canonical link order.
+    std::array<Vec3, kJointCount> jointPositions{};
+    jointPositions[0] = source[leftThigh].position;       // left hip
+    jointPositions[1] = source[leftCalf].position;        // left knee
+    jointPositions[2] = source[leftFoot].position;        // left ankle
+    jointPositions[3] = source[rightThigh].position;      // right hip
+    jointPositions[4] = source[rightCalf].position;       // right knee
+    jointPositions[5] = source[rightFoot].position;       // right ankle
+    jointPositions[6] = torsoJoints[0].position;          // pelvis / trunk root
+    jointPositions[7] = torsoJoints[1].position;
+    jointPositions[8] = torsoJoints[2].position;
+    jointPositions[9] = torsoJoints[3].position;
+    jointPositions[10] = torsoJoints[4].position;         // neck / chest root
+    jointPositions[11] = source[head].position;           // head pivot
+    jointPositions[12] = source[leftClavicle].position;   // left clavicle root
+    jointPositions[13] = source[leftUpperArm].position;   // left shoulder
+    jointPositions[14] = source[leftForeArm].position;    // left elbow
+    jointPositions[15] = source[leftHand].position;       // left wrist
+    jointPositions[16] = source[rightClavicle].position;  // right clavicle root
+    jointPositions[17] = source[rightUpperArm].position;  // right shoulder
+    jointPositions[18] = source[rightForeArm].position;   // right elbow
+    jointPositions[19] = source[rightHand].position;      // right wrist
+
+    const auto& layout = DefaultJointLayout();
+    for (std::size_t i = 0; i < kJointCount; ++i) {
+        const JointDefinition& joint = layout[i];
+        SkeletonJointAnchor& anchor = output.jointAnchors[i];
+        anchor.position = jointPositions[i];
+        if (!PointToLocal(anchor.position, p[joint.parent], anchor.parentLocal) ||
+            !PointToLocal(anchor.position, p[joint.child], anchor.childLocal)) {
+            output = {};
+            return false;
+        }
+        anchor.valid = true;
+    }
 
     output.valid = true;
     return true;
