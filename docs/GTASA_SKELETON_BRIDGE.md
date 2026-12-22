@@ -41,17 +41,22 @@ The returned pose is in ped object space. It is deliberately not converted to
 world space yet; the GTA entity matrix and the exact RenderWare basis convention
 must be checked against a live idle ped before the solver can consume it.
 
+An optional diagnostic can be enabled with [Diagnostics] probe_player_skeleton=1.
+It listens after CPed::PreRenderAfterTest for the player only and samples once
+per 120 player pre-render callbacks. This is a diagnostic hook, not a physics
+hook. It logs whether the source pose is valid plus a few object-space points.
+
 The sampler is read-only. It does not call UpdateRpHAnim, call
 GetBonePosition(updateSkinBones=true), edit HAnim matrices, touch the ped's
-animation flags, or attach to a render hook. This avoids accidentally forcing
-an animation update or competing with the game's native pose generation.
+animation flags, or hand animation ownership to Newdoll.
 
 ## Gates still required
 
+- Enable the optional diagnostic on GTA SA 2.10 ARM64 and confirm it logs valid
+  player poses without a crash.
 - Runtime-check matrix handedness and basis/quaternion convention on a live
-  GTA SA 2.10 ARM64 ped.
+  standing and mirrored limb pose.
 - Confirm the chosen skin atomic/hierarchy is stable across skin/clothing models.
-- Capture at a verified post-animation/pre-render point exactly once per frame.
 - Convert object-space pose and velocity to a consistent world-space solver basis.
 - Build segment offsets/anchors from actual CJ/NPC proportions.
 - Implement write-back and native death/ragdoll ownership handoff behind a
