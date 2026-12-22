@@ -54,30 +54,49 @@ Quat Normalize(const Quat& q) {
 // RenderWare stores orthogonal basis vectors as right/up/at. They are treated
 // as the columns of the rotation matrix here; validate this convention in-game
 // before any skeleton write-back is implemented.
-bool MatrixToTransform(const RwMatrix& matrix, Transform& out) {
+bool MatrixToTransform(
+    const RwMatrix& matrix,
+    Transform& out,
+    SkeletonProbeFailure& failure) {
+    failure = SkeletonProbeFailure::None;
+
     const RwV3d& right = matrix.right;
     const RwV3d& up = matrix.up;
     const RwV3d& at = matrix.at;
     const RwV3d& pos = matrix.pos;
 
     if (!IsFinite(right) || !IsFinite(up) || !IsFinite(at) || !IsFinite(pos)) {
+        failure = SkeletonProbeFailure::NonFiniteMatrix;
         return false;
     }
 
     const float rightLen = Dot(right, right);
     const float upLen = Dot(up, up);
     const float atLen = Dot(at, at);
-    const float handedness = Dot(Cross(right, up), at);
     if (rightLen < 0.70f || rightLen > 1.30f ||
         upLen < 0.70f || upLen > 1.30f ||
-        atLen < 0.70f || atLen > 1.30f ||
-        std::fabs(Dot(right, up)) > 0.25f ||
+        atLen < 0.70f || atLen > 1.30f) {
+        failure = SkeletonProbeFailure::InvalidBasisLength;
+        return false;
+    }
+
+    if (std::fabs(Dot(right, up)) > 0.25f ||
         std::fabs(Dot(right, at)) > 0.25f ||
-        std::fabs(Dot(up, at)) > 0.25f ||
-        handedness < 0.50f ||
-        std::fabs(pos.x) > 1000.0f ||
+        std::fabs(Dot(up, at)) > 0.25f) {
+        failure = SkeletonProbeFailure::NonOrthogonalBasis;
+        return false;
+    }
+
+    const float handedness = Dot(Cross(right, up), at);
+    if (handedness < 0.50f) {
+        failure = SkeletonProbeFailure::InvalidHandedness;
+        return false;
+    }
+
+    if (std::fabs(pos.x) > 1000.0f ||
         std::fabs(pos.y) > 1000.0f ||
         std::fabs(pos.z) > 1000.0f) {
+        failure = SkeletonProbeFailure::PositionOutOfRange;
         return false;
     }
 
@@ -90,70 +109,170 @@ bool MatrixToTransform(const RwMatrix& matrix, Transform& out) {
 
     if (trace > 0.0f) {
         const float s = std::sqrt(trace + 1.0f) * 2.0f;
-        if (s <= 1.0e-6f) return false;
+        if (!IsFinite(s) || s <= 1.0e-6f) {
+            failure = SkeletonProbeFailure::QuaternionConversion;
+            return false;
+        }
         q.w = 0.25f * s;
         q.x = (m21 - m12) / s;
         q.y = (m02 - m20) / s;
         q.z = (m10 - m01) / s;
     } else if (m00 > m11 && m00 > m22) {
         const float s = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f;
-        if (s <= 1.0e-6f) return false;
+        if (!IsFinite(s) || s <= 1.0e-6f) {
+            failure = SkeletonProbeFailure::QuaternionConversion;
+            return false;
+        }
         q.w = (m21 - m12) / s;
         q.x = 0.25f * s;
         q.y = (m01 + m10) / s;
         q.z = (m02 + m20) / s;
     } else if (m11 > m22) {
         const float s = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f;
-        if (s <= 1.0e-6f) return false;
+        if (!IsFinite(s) || s <= 1.0e-6f) {
+            failure = SkeletonProbeFailure::QuaternionConversion;
+            return false;
+        }
         q.w = (m02 - m20) / s;
         q.x = (m01 + m10) / s;
         q.y = 0.25f * s;
         q.z = (m12 + m21) / s;
     } else {
         const float s = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f;
-        if (s <= 1.0e-6f) return false;
+        if (!IsFinite(s) || s <= 1.0e-6f) {
+            failure = SkeletonProbeFailure::QuaternionConversion;
+            return false;
+        }
         q.w = (m10 - m01) / s;
         q.x = (m02 + m20) / s;
         q.y = (m12 + m21) / s;
         q.z = 0.25f * s;
     }
 
+    const float rawNorm = std::sqrt(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w);
+    if (!IsFinite(rawNorm) || rawNorm <= 1.0e-6f) {
+        failure = SkeletonProbeFailure::InvalidQuaternion;
+        return false;
+    }
+
+    const float invNorm = 1.0f / rawNorm;
     out.position = {pos.x, pos.y, pos.z};
-    out.rotation = Normalize(q);
+    out.rotation = {q.x*invNorm, q.y*invNorm, q.z*invNorm, q.w*invNorm};
+
     const float qNorm = out.rotation.x*out.rotation.x +
                         out.rotation.y*out.rotation.y +
                         out.rotation.z*out.rotation.z +
                         out.rotation.w*out.rotation.w;
-    return IsFinite(qNorm) && qNorm > 0.90f && qNorm < 1.10f;
+    if (!IsFinite(qNorm) || qNorm < 0.90f || qNorm > 1.10f) {
+        failure = SkeletonProbeFailure::InvalidQuaternion;
+        return false;
+    }
+    return true;
 }
 
-} // namespace
+void RecordFailure(
+    SkeletonProbeDiagnostics& diagnostics,
+    SkeletonProbeFailure failure,
+    std::int32_t boneTag = -1,
+    std::int32_t nodeIndex = -1) {
+    if (diagnostics.failure != SkeletonProbeFailure::None) return;
+    diagnostics.failure = failure;
+    diagnostics.failedBoneTag = boneTag;
+    diagnostics.nodeIndex = nodeIndex;
+}const char* SkeletonProbeFailureName(SkeletonProbeFailure failure) {
+    switch (failure) {
+        case SkeletonProbeFailure::None: return "none";
+        case SkeletonProbeFailure::NullPed: return "null-ped";
+        case SkeletonProbeFailure::MissingClump: return "missing-renderware-clump";
+        case SkeletonProbeFailure::MissingSkinHierarchy: return "missing-skin-hanim-hierarchy";
+        case SkeletonProbeFailure::InvalidHierarchy: return "invalid-hanim-hierarchy";
+        case SkeletonProbeFailure::MissingMatrixArray: return "missing-hanim-matrix-array";
+        case SkeletonProbeFailure::MissingBoneTag: return "bone-tag-not-found";
+        case SkeletonProbeFailure::BoneIndexOutOfRange: return "bone-index-out-of-range";
+        case SkeletonProbeFailure::NonFiniteMatrix: return "non-finite-matrix";
+        case SkeletonProbeFailure::InvalidBasisLength: return "invalid-basis-length";
+        case SkeletonProbeFailure::NonOrthogonalBasis: return "non-orthogonal-basis";
+        case SkeletonProbeFailure::InvalidHandedness: return "invalid-basis-handedness";
+        case SkeletonProbeFailure::PositionOutOfRange: return "matrix-position-out-of-range";
+        case SkeletonProbeFailure::QuaternionConversion: return "matrix-to-quaternion-failed";
+        case SkeletonProbeFailure::InvalidQuaternion: return "invalid-quaternion";
+        case SkeletonProbeFailure::SkeletonBridgeRejected: return "skeleton-bridge-rejected-pose";
+    }
+    return "unknown";
+}
 
-bool CaptureGtaSaSkeletonPose(CPed* ped, SkeletonPose& output) {
+bool CaptureGtaSaSkeletonPose(
+    CPed* ped,
+    SkeletonPose& output,
+    SkeletonProbeDiagnostics* diagnostics) {
     output = {};
-    if (!ped || !ped->m_pRwClump) return false;
+    SkeletonProbeDiagnostics localDiagnostics{};
+    SkeletonProbeDiagnostics& report = diagnostics ? *diagnostics : localDiagnostics;
+    report = {};
+
+    if (!ped) {
+        RecordFailure(report, SkeletonProbeFailure::NullPed);
+        return false;
+    }
+    if (!ped->m_pRwClump) {
+        RecordFailure(report, SkeletonProbeFailure::MissingClump);
+        return false;
+    }
 
     HierarchySearch search{};
     RpClumpForAllAtomics(ped->m_pRwClump, FindSkinHierarchy, &search);
     RpHAnimHierarchy* hierarchy = search.hierarchy;
-    if (!hierarchy || hierarchy->numNodes <= 0 || !hierarchy->pMatrixArray) {
+    if (!hierarchy) {
+        RecordFailure(report, SkeletonProbeFailure::MissingSkinHierarchy);
+        return false;
+    }
+    if (hierarchy->numNodes <= 0) {
+        RecordFailure(report, SkeletonProbeFailure::InvalidHierarchy);
+        return false;
+    }
+    if (!hierarchy->pMatrixArray) {
+        RecordFailure(report, SkeletonProbeFailure::MissingMatrixArray);
+        return false;
+    }
+
+    RwMatrix* matrices = RpHAnimHierarchyGetMatrixArray(hierarchy);
+    if (!matrices) {
+        RecordFailure(report, SkeletonProbeFailure::MissingMatrixArray);
         return false;
     }
 
     std::array<Transform, kGtaSaBoneCount> source{};
-    RwMatrix* matrices = RpHAnimHierarchyGetMatrixArray(hierarchy);
-    if (!matrices) return false;
-
     for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
-        const RwInt32 index = RpHAnimIDGetIndex(
-            hierarchy, static_cast<RwInt32>(kGtaSaBoneTags[i]));
-        if (index < 0 || index >= hierarchy->numNodes) return false;
-        if (!MatrixToTransform(matrices[index], source[i])) return false;
+        const std::int32_t boneTag = static_cast<std::int32_t>(kGtaSaBoneTags[i]);
+        const RwInt32 index = RpHAnimIDGetIndex(hierarchy, static_cast<RwInt32>(boneTag));
+        if (index < 0) {
+            RecordFailure(report, SkeletonProbeFailure::MissingBoneTag, boneTag, index);
+            continue;
+        }
+        if (index >= hierarchy->numNodes) {
+            RecordFailure(report, SkeletonProbeFailure::BoneIndexOutOfRange, boneTag, index);
+            continue;
+        }
+
+        SkeletonProbeFailure matrixFailure = SkeletonProbeFailure::None;
+        if (!MatrixToTransform(matrices[index], source[i], matrixFailure)) {
+            RecordFailure(report, matrixFailure, boneTag, index);
+            continue;
+        }
+        ++report.validBoneCount;
     }
+
+    // Keep checking all source tags so validBoneCount is the total, not just
+    // the number preceding the first bad bone. Never build a partial pose.
+    if (report.validBoneCount != kGtaSaBoneCount) return false;
 
     // Object-space pose only. No entity matrix, physics state, animation flags,
     // ped fields, frame matrices, or HAnim matrices are modified here.
-    return BuildSkeletonPose(source, output);
+    if (!BuildSkeletonPose(source, output)) {
+        RecordFailure(report, SkeletonProbeFailure::SkeletonBridgeRejected);
+        return false;
+    }
+    return true;
 }
 
 } // namespace newdoll
