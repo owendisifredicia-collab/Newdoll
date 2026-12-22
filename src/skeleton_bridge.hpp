@@ -123,6 +123,15 @@ struct SkeletonBoneOrientationDiagnostics {
     bool hasParentRelativeBasis = false;
     std::array<float, 9> rootRelativeBasis{};
     std::array<float, 9> parentRelativeBasis{};
+    // Full transforms are expressed in ped-local and nearest-sampled-parent
+    // spaces respectively. These are read-only calibration data.
+    bool hasPedLocalTransform = false;
+    Vec3 pedLocalPosition{};
+    Quat pedLocalRotation{};
+    bool hasParentLocalTransform = false;
+    Vec3 parentLocalPosition{};
+    Quat parentLocalRotation{};
+    float parentSegmentLength = 0.0f;
 };
 
 struct SkeletonProbeDiagnostics {
