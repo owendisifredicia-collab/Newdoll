@@ -238,6 +238,15 @@ bool CaptureGtaSaSkeletonPose(
         return false;
     }
 
+    report.hierarchyNodeCount = hierarchy->numNodes;
+    report.hierarchyFlags = static_cast<std::uint32_t>(hierarchy->flags);
+    const auto& pedPosition = ped->GetPosition();
+    report.pedWorldPosition = {
+        pedPosition.x,
+        pedPosition.y,
+        pedPosition.z
+    };
+
     std::array<Transform, kGtaSaBoneCount> source{};
     for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
         const std::int32_t boneTag = static_cast<std::int32_t>(kGtaSaBoneTags[i]);
@@ -253,7 +262,18 @@ bool CaptureGtaSaSkeletonPose(
 
         SkeletonProbeFailure matrixFailure = SkeletonProbeFailure::None;
         if (!MatrixToTransform(matrices[index], source[i], matrixFailure)) {
-            RecordFailure(report, matrixFailure, boneTag, index);
+            if (report.failure == SkeletonProbeFailure::None) {
+                RecordFailure(report, matrixFailure, boneTag, index);
+                const RwMatrix& rejected = matrices[index];
+                report.failedMatrixPosition = {
+                    rejected.pos.x,
+                    rejected.pos.y,
+                    rejected.pos.z
+                };
+                if (hierarchy->pNodeInfo) {
+                    report.resolvedNodeTag = hierarchy->pNodeInfo[index].nodeID;
+                }
+            }
             continue;
         }
         ++report.validBoneCount;
