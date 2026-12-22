@@ -46,6 +46,48 @@ int main() {
     source[2].position.x = std::numeric_limits<float>::quiet_NaN();
     assert(!BuildSkeletonPose(source, rejected));
 
+    // RenderWare/CMatrix basis columns encode local +X/+Y/+Z as
+    // right/up/at. A +90 degree Z rotation must yield these columns.
+    const float halfSqrt = std::sqrt(0.5f);
+    const Vec3 rwRight{0.0f, 1.0f, 0.0f};
+    const Vec3 rwForward{-1.0f, 0.0f, 0.0f};
+    const Vec3 rwWorldUp{0.0f, 0.0f, 1.0f};
+    Quat basisRotation{};
+    assert(QuaternionFromBasis(rwRight, rwForward, rwWorldUp, basisRotation));
+    assert(std::fabs(basisRotation.x) < 1.0e-4f);
+    assert(std::fabs(basisRotation.y) < 1.0e-4f);
+    assert(std::fabs(basisRotation.z - halfSqrt) < 1.0e-4f);
+    assert(std::fabs(basisRotation.w - halfSqrt) < 1.0e-4f);
+
+    auto rotateByQuaternion = [](const Quat& q, const Vec3& v) {
+        const Vec3 qv{q.x, q.y, q.z};
+        const Vec3 cross1{
+            qv.y*v.z - qv.z*v.y,
+            qv.z*v.x - qv.x*v.z,
+            qv.x*v.y - qv.y*v.x
+        };
+        const Vec3 cross2{
+            qv.y*cross1.z - qv.z*cross1.y,
+            qv.z*cross1.x - qv.x*cross1.z,
+            qv.x*cross1.y - qv.y*cross1.x
+        };
+        return Vec3{
+            v.x + 2.0f*(q.w*cross1.x + cross2.x),
+            v.y + 2.0f*(q.w*cross1.y + cross2.y),
+            v.z + 2.0f*(q.w*cross1.z + cross2.z)
+        };
+    };
+    const Vec3 rotatedX = rotateByQuaternion(basisRotation, {1.0f, 0.0f, 0.0f});
+    const Vec3 rotatedY = rotateByQuaternion(basisRotation, {0.0f, 1.0f, 0.0f});
+    const Vec3 rotatedZ = rotateByQuaternion(basisRotation, {0.0f, 0.0f, 1.0f});
+    assert(std::fabs(rotatedX.x - rwRight.x) < 1.0e-4f);
+    assert(std::fabs(rotatedX.y - rwRight.y) < 1.0e-4f);
+    assert(std::fabs(rotatedY.x - rwForward.x) < 1.0e-4f);
+    assert(std::fabs(rotatedY.y - rwForward.y) < 1.0e-4f);
+    assert(std::fabs(rotatedZ.z - rwWorldUp.z) < 1.0e-4f);
+    Quat rejectedBasis{};
+    assert(!QuaternionFromBasis(rwRight, rwForward, {0.0f, 0.0f, -1.0f}, rejectedBasis));
+
     // A world-space child 1 unit along a parent's rotated local X axis
     // must return to (1, 0, 0) in parent-local space.
     const float halfSqrt = std::sqrt(0.5f);
