@@ -54,6 +54,13 @@ bool BuildSkeletonPose(
     const std::array<Transform, kGtaSaBoneCount>& source,
     SkeletonPose& output);
 
+// Convert a world-space bone transform into the local space of its parent.
+// Both transforms must contain finite positions and normalized rotations.
+bool WorldToLocalTransform(
+    const Transform& world,
+    const Transform& parentWorld,
+    Transform& local);
+
 enum class SkeletonProbeFailure : std::uint8_t {
     None = 0,
     NullPed,
@@ -61,6 +68,8 @@ enum class SkeletonProbeFailure : std::uint8_t {
     MissingSkinHierarchy,
     InvalidHierarchy,
     MissingMatrixArray,
+    MissingPedMatrix,
+    InvalidPedMatrix,
     MissingBoneTag,
     BoneIndexOutOfRange,
     NonFiniteMatrix,
@@ -80,6 +89,7 @@ struct SkeletonProbeDiagnostics {
     std::int32_t resolvedNodeTag = -1;
     std::int32_t hierarchyNodeCount = 0;
     std::uint32_t hierarchyFlags = 0;
+    bool worldToLocalApplied = false;
     std::size_t validBoneCount = 0;
     Vec3 failedMatrixPosition{};
     Vec3 pedWorldPosition{};
