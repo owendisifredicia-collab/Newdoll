@@ -421,6 +421,60 @@ Vec3 LocalPointToPed(const Vec3& local, const Transform& frame) {
     };
 }
 
+struct BodyGeometryProfile {
+    float radius;
+    float massKg;
+    std::int32_t firstJoint;
+    std::int32_t secondJoint;
+};
+
+// Provisional 67.5 kg human-scale distribution, not measured GTA asset data.
+// Two joint IDs define the capsule axis and pivot-to-pivot span in part-local space.
+constexpr std::array<BodyGeometryProfile, kPartCount> kBodyGeometryProfiles = {{
+    {0.075f, 8.00f,  0,  3},  // pelvis: left hip to right hip
+    {0.065f, 7.00f,  0,  1},  // left thigh
+    {0.050f, 3.50f,  1,  2},  // left shin
+    {0.060f, 1.50f, -1, -1},  // left foot: terminal sphere proxy
+    {0.065f, 7.00f,  3,  4},  // right thigh
+    {0.050f, 3.50f,  4,  5},  // right shin
+    {0.060f, 1.50f, -1, -1},  // right foot: terminal sphere proxy
+    {0.050f, 2.50f,  6,  7},  // spine 0
+    {0.050f, 2.50f,  7,  8},  // spine 1
+    {0.050f, 3.00f,  8,  9},  // spine 2
+    {0.075f,12.00f,  9, 10},  // chest
+    {0.040f, 1.50f, 10, 11},  // neck
+    {0.090f, 5.00f, -1, -1},  // head: terminal sphere proxy
+    {0.035f, 0.75f, 12, 13},  // left clavicle segment
+    {0.042f, 2.00f, 13, 14},  // left upper arm
+    {0.034f, 1.25f, 14, 15},  // left forearm
+    {0.040f, 0.50f, -1, -1},  // left hand: terminal sphere proxy
+    {0.035f, 0.75f, 16, 17},  // right clavicle segment
+    {0.042f, 2.00f, 17, 18},  // right upper arm
+    {0.034f, 1.25f, 18, 19},  // right forearm
+    {0.040f, 0.50f, -1, -1}   // right hand: terminal sphere proxy
+}};
+
+bool GetPartLocalJointAnchor(
+    const SkeletonPose& pose,
+    const std::array<JointDefinition, kJointCount>& layout,
+    std::size_t jointIndex,
+    std::size_t partIndex,
+    Vec3& output) {
+    if (jointIndex >= kJointCount || partIndex >= kPartCount ||
+        !pose.jointAnchors[jointIndex].valid) return false;
+
+    const JointDefinition& joint = layout[jointIndex];
+    const SkeletonJointAnchor& anchor = pose.jointAnchors[jointIndex];
+    if (joint.parent == partIndex) {
+        output = anchor.parentLocal;
+    } else if (joint.child == partIndex) {
+        output = anchor.childLocal;
+    } else {
+        return false;
+    }
+    return IsFinite(output);
+}
+
 } // namespace
 
 bool InitializeControllerFromSkeletonPose(
@@ -434,22 +488,71 @@ bool InitializeControllerFromSkeletonPose(
 
     if (!pose.valid) return false;
 
-    // Reset removes any previous motion/state. Preserve the controller's
-    // established physical defaults, replacing only sampled transforms.
-    controller.Reset();
+    // Build into a temporary controller. A rejected pose must never leave the
+    // caller's controller half-initialized.
+    ActiveRagdollController candidate;
+    candidate.Reset();
+    const auto& layout = DefaultJointLayout();
+
     for (std::size_t i = 0; i < kPartCount; ++i) {
         if (!IsValidTransform(pose.parts[i])) return false;
 
-        BodyPart part = controller.Part(i);
+        const BodyGeometryProfile& profile = kBodyGeometryProfiles[i];
+        BodyPart part = candidate.Part(i);
         part.transform = pose.parts[i];
         part.velocity = {};
         part.angularVelocity = {};
+        part.mass = profile.massKg;
+        part.radius = profile.radius;
+        part.halfLength = 0.0f;
+        part.capsuleAxisLocal = {1.0f, 0.0f, 0.0f};
         part.enabled = true;
-        if (!controller.SetPart(i, part)) return false;
+
+        if (profile.firstJoint >= 0 && profile.secondJoint >= 0) {
+            Vec3 firstAnchor{};
+            Vec3 secondAnchor{};
+            if (!GetPartLocalJointAnchor(
+                    pose, layout,
+                    static_cast<std::size_t>(profile.firstJoint), i, firstAnchor) ||
+                !GetPartLocalJointAnchor(
+                    pose, layout,
+                    static_cast<std::size_t>(profile.secondJoint), i, secondAnchor)) {
+                return false;
+            }
+
+            const Vec3 axisDelta{
+                secondAnchor.x - firstAnchor.x,
+                secondAnchor.y - firstAnchor.y,
+                secondAnchor.z - firstAnchor.z
+            };
+            const float span = Distance(firstAnchor, secondAnchor);
+            if (!std::isfinite(span) || span < 0.02f || span > 1.0f) {
+                return false;
+            }
+
+            part.capsuleAxisLocal = {
+                axisDelta.x / span,
+                axisDelta.y / span,
+                axisDelta.z / span
+            };
+            part.halfLength = std::max(0.0f, 0.5f * span - part.radius);
+            ++report.measuredCapsuleAxisCount;
+            if (report.minMeasuredSpan == 0.0f || span < report.minMeasuredSpan) {
+                report.minMeasuredSpan = span;
+            }
+            report.maxMeasuredSpan = std::max(report.maxMeasuredSpan, span);
+        } else {
+            // No toe/finger/end-of-head joint is sampled yet. Use conservative
+            // spheres rather than inventing a terminal capsule direction.
+            part.halfLength = 0.0f;
+            ++report.terminalSphereProxyCount;
+        }
+
+        if (!candidate.SetPart(i, part)) return false;
         ++report.boundPartCount;
+        report.totalMassKg += profile.massKg;
     }
 
-    const auto& layout = DefaultJointLayout();
     for (std::size_t i = 0; i < kJointCount; ++i) {
         const SkeletonJointAnchor& sourceAnchor = pose.jointAnchors[i];
         if (!sourceAnchor.valid ||
@@ -462,21 +565,19 @@ bool InitializeControllerFromSkeletonPose(
         JointDefinition joint = layout[i];
         joint.parentAnchor = sourceAnchor.parentLocal;
         joint.childAnchor = sourceAnchor.childLocal;
-        if (!controller.SetJoint(i, joint)) return false;
+        if (!candidate.SetJoint(i, joint)) return false;
         ++report.boundJointCount;
     }
 
-    // Snapshot this sampled animation pose as the controller's initial
-    // muscle target. This is calibration state, not a finalized bind pose.
-    controller.CaptureTargetPose();
+    candidate.CaptureTargetPose();
 
     for (std::size_t i = 0; i < kJointCount; ++i) {
         const SkeletonJointAnchor& sourceAnchor = pose.jointAnchors[i];
-        const JointDefinition& joint = controller.Joint(i);
+        const JointDefinition& joint = candidate.Joint(i);
         const Vec3 parentPoint = LocalPointToPed(
-            joint.parentAnchor, controller.Part(joint.parent).transform);
+            joint.parentAnchor, candidate.Part(joint.parent).transform);
         const Vec3 childPoint = LocalPointToPed(
-            joint.childAnchor, controller.Part(joint.child).transform);
+            joint.childAnchor, candidate.Part(joint.child).transform);
 
         const float parentError = Distance(parentPoint, sourceAnchor.position);
         const float childError = Distance(childPoint, sourceAnchor.position);
@@ -486,10 +587,21 @@ bool InitializeControllerFromSkeletonPose(
             std::max(parentError, std::max(childError, sharedError)));
     }
 
-    return std::isfinite(report.maxAnchorMismatch) &&
-           report.boundPartCount == kPartCount &&
-           report.boundJointCount == kJointCount &&
-           report.maxAnchorMismatch <= 1.0e-3f;
+    const bool validCalibration =
+        std::isfinite(report.maxAnchorMismatch) &&
+        std::fabs(report.totalMassKg - 67.5f) <= 1.0e-3f &&
+        report.boundPartCount == kPartCount &&
+        report.boundJointCount == kJointCount &&
+        report.measuredCapsuleAxisCount == 16 &&
+        report.terminalSphereProxyCount == 5 &&
+        report.minMeasuredSpan >= 0.02f &&
+        report.maxMeasuredSpan <= 1.0f &&
+        report.maxAnchorMismatch <= 1.0e-3f &&
+        candidate.IsFinite();
+
+    if (!validCalibration) return false;
+    controller = candidate;
+    return true;
 }
 
 namespace {

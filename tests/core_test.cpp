@@ -36,6 +36,40 @@ int main() {
     assert(controller.IsFinite());
     assert(ActiveRagdollController::SelfTest());
 
-    std::cout << "Newdoll core tests passed: 21 parts, 20 joints, finite 60 Hz simulation.\n";
+    // Ground contact must use the body's calibrated local capsule axis.
+    ActiveRagdollController axisController;
+    ControllerSettings axisSettings{};
+    axisSettings.gravity = {0.0f, 0.0f, 0.0f};
+    axisSettings.groundHeight = 0.0f;
+    axisSettings.groundCollision = true;
+    axisSettings.muscleMotors = false;
+    axisController.SetSettings(axisSettings);
+
+    for (std::size_t i = 0; i < kPartCount; ++i) {
+        BodyPart disabled = axisController.Part(i);
+        disabled.enabled = false;
+        assert(axisController.SetPart(i, disabled));
+    }
+    BodyPart verticalCapsule = axisController.Part(0);
+    verticalCapsule.enabled = true;
+    verticalCapsule.mass = 1.0f;
+    verticalCapsule.radius = 0.05f;
+    verticalCapsule.halfLength = 0.50f;
+    verticalCapsule.capsuleAxisLocal = {1.0f, 0.0f, 0.0f};
+    verticalCapsule.transform.position = {0.0f, 0.0f, 0.20f};
+    const float halfSqrt = std::sqrt(0.5f);
+    verticalCapsule.transform.rotation = {0.0f, halfSqrt, 0.0f, halfSqrt};
+    assert(axisController.SetPart(0, verticalCapsule));
+
+    BodyPart invalidAxis = verticalCapsule;
+    invalidAxis.capsuleAxisLocal = {0.0f, 0.0f, 0.0f};
+    assert(!axisController.SetPart(0, invalidAxis));
+
+    StepStats axisStats{};
+    assert(axisController.Step(kFixedStep, &axisStats));
+    assert(axisController.Part(0).transform.position.z > 0.50f);
+    assert(axisStats.groundContacts == 1);
+
+    std::cout << "Newdoll core tests passed: 21 parts, 20 joints, per-body capsule axes, finite 60 Hz simulation.\n";
     return 0;
 }

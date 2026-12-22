@@ -82,6 +82,7 @@ bool Finite(const Quat& q) {
 bool Finite(const BodyPart& p) {
     return Finite(p.transform.position) && Finite(p.transform.rotation) &&
            Finite(p.velocity) && Finite(p.angularVelocity) &&
+           Finite(p.capsuleAxisLocal) &&
            std::isfinite(p.mass) && std::isfinite(p.radius) &&
            std::isfinite(p.halfLength);
 }
@@ -150,8 +151,13 @@ void ActiveRagdollController::Reset() {
 bool ActiveRagdollController::SetPart(std::size_t index, const BodyPart& part) {
     if (index >= kPartCount || !Finite(part) || part.mass <= 0.0f ||
         part.radius <= 0.0f || part.halfLength < 0.0f) return false;
+    const float axisLength = Length(part.capsuleAxisLocal);
+    if (!std::isfinite(axisLength) || axisLength <= kEpsilon) return false;
+
     parts_[index] = part;
     parts_[index].transform.rotation = QuatNormalize(part.transform.rotation);
+    parts_[index].capsuleAxisLocal =
+        Mul(part.capsuleAxisLocal, 1.0f / axisLength);
     return true;
 }
 
@@ -329,8 +335,10 @@ void ActiveRagdollController::SolveJointAnchors(StepStats& stats) {
 void ActiveRagdollController::SolveGroundContacts(StepStats& stats) {
     for (BodyPart& part : parts_) {
         if (!part.enabled) continue;
-        const Vec3 capsuleAxis = Rotate(part.transform.rotation, {0.0f, 1.0f, 0.0f});
-        const float verticalExtent = part.radius + part.halfLength * std::fabs(capsuleAxis.z);
+        const Vec3 capsuleAxis = Rotate(
+            part.transform.rotation, part.capsuleAxisLocal);
+        const float verticalExtent =
+            part.radius + part.halfLength * std::fabs(capsuleAxis.z);
         const float bottom = part.transform.position.z - verticalExtent;
         const float penetration = settings_.groundHeight - bottom;
         if (penetration <= 0.0f) continue;

@@ -77,39 +77,66 @@ int main() {
     assert(BuildSkeletonPose(source, pose));
     assert(pose.valid);
 
-    // Bind the sampled 21-part pose and all 20 shared anchors into the
-    // controller without advancing its physics simulation.
+    auto calibrationSource = source;
+    for (Transform& transform : calibrationSource) {
+        transform.position.x *= 0.1f;
+        transform.position.y *= 0.1f;
+        transform.position.z *= 0.1f;
+    }
+    SkeletonPose calibrationPose{};
+    assert(BuildSkeletonPose(calibrationSource, calibrationPose));
+
     ActiveRagdollController boundController;
     SkeletonControllerBindingDiagnostics bindingDiagnostics{};
     assert(InitializeControllerFromSkeletonPose(
-        boundController, pose, &bindingDiagnostics));
+        boundController, calibrationPose, &bindingDiagnostics));
     assert(bindingDiagnostics.boundPartCount == kPartCount);
     assert(bindingDiagnostics.boundJointCount == kJointCount);
+    assert(bindingDiagnostics.measuredCapsuleAxisCount == 16);
+    assert(bindingDiagnostics.terminalSphereProxyCount == 5);
+    assert(std::fabs(bindingDiagnostics.totalMassKg - 67.5f) < 1.0e-4f);
+    assert(bindingDiagnostics.minMeasuredSpan > 0.09f);
+    assert(bindingDiagnostics.maxMeasuredSpan < 0.5f);
     assert(bindingDiagnostics.maxAnchorMismatch < 1.0e-4f);
+
+    float verifiedMass = 0.0f;
     for (std::size_t i = 0; i < kPartCount; ++i) {
-        assert(std::fabs(
-            boundController.Part(i).transform.position.x -
-            pose.parts[i].position.x) < 1.0e-5f);
-        assert(std::fabs(
-            boundController.Part(i).transform.position.y -
-            pose.parts[i].position.y) < 1.0e-5f);
-        assert(std::fabs(
-            boundController.Part(i).transform.position.z -
-            pose.parts[i].position.z) < 1.0e-5f);
+        const BodyPart& body = boundController.Part(i);
+        verifiedMass += body.mass;
+        assert(body.radius > 0.0f && body.halfLength >= 0.0f);
+        const float axisLength = std::sqrt(
+            body.capsuleAxisLocal.x * body.capsuleAxisLocal.x +
+            body.capsuleAxisLocal.y * body.capsuleAxisLocal.y +
+            body.capsuleAxisLocal.z * body.capsuleAxisLocal.z);
+        assert(std::fabs(axisLength - 1.0f) < 1.0e-4f);
     }
+    assert(std::fabs(verifiedMass - 67.5f) < 1.0e-4f);
+
+    const Vec3 hipLocal = calibrationPose.jointAnchors[0].childLocal;
+    const Vec3 kneeLocal = calibrationPose.jointAnchors[1].parentLocal;
+    const Vec3 delta{ kneeLocal.x-hipLocal.x, kneeLocal.y-hipLocal.y, kneeLocal.z-hipLocal.z };
+    const float deltaLength = std::sqrt(delta.x*delta.x+delta.y*delta.y+delta.z*delta.z);
+    const Vec3 expected{delta.x/deltaLength,delta.y/deltaLength,delta.z/deltaLength};
+    const Vec3 actual = boundController.Part(1).capsuleAxisLocal;
+    assert(expected.x*actual.x+expected.y*actual.y+expected.z*actual.z > 0.999f);
+
     for (std::size_t i = 0; i < kJointCount; ++i) {
         assert(boundController.Joint(i).parentAnchor.x ==
-               pose.jointAnchors[i].parentLocal.x);
+               calibrationPose.jointAnchors[i].parentLocal.x);
         assert(boundController.Joint(i).childAnchor.x ==
-               pose.jointAnchors[i].childLocal.x);
+               calibrationPose.jointAnchors[i].childLocal.x);
     }
 
-    SkeletonPose invalidBindingPose = pose;
+    SkeletonPose invalidBindingPose = calibrationPose;
     invalidBindingPose.jointAnchors[4].valid = false;
     ActiveRagdollController rejectedController;
+    const Vec3 originalPelvis = rejectedController.Part(0).transform.position;
     SkeletonControllerBindingDiagnostics rejectedBindingDiagnostics{};
     assert(!InitializeControllerFromSkeletonPose(
         rejectedController, invalidBindingPose, &rejectedBindingDiagnostics));
+    assert(rejectedController.Part(0).transform.position.x == originalPelvis.x);
+    assert(rejectedController.Part(0).transform.position.y == originalPelvis.y);
+    assert(rejectedController.Part(0).transform.position.z == originalPelvis.z);
 
     assert(pose.parts[0].position.x == 0.0f);
     assert(std::fabs(pose.parts[1].position.z + 3.0f) < 1.0e-4f);

@@ -66,6 +66,11 @@ struct SkeletonPose {
 struct SkeletonControllerBindingDiagnostics {
     std::size_t boundPartCount = 0;
     std::size_t boundJointCount = 0;
+    std::size_t measuredCapsuleAxisCount = 0;
+    std::size_t terminalSphereProxyCount = 0;
+    float totalMassKg = 0.0f;
+    float minMeasuredSpan = 0.0f;
+    float maxMeasuredSpan = 0.0f;
     float maxAnchorMismatch = 0.0f;
 };
 

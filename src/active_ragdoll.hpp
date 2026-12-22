@@ -35,6 +35,9 @@ struct BodyPart {
     float mass = 1.0f;
     float radius = 0.10f;
     float halfLength = 0.10f;
+    // Capsule longitudinal axis in this body's local frame.
+    // Terminal sphere proxies use zero halfLength, so the axis is inert.
+    Vec3 capsuleAxisLocal{1.0f, 0.0f, 0.0f};
     bool enabled = true;
 };
 

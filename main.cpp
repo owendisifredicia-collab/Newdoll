@@ -134,20 +134,30 @@ ON_MOD_LOAD()
                     if (newdoll::InitializeControllerFromSkeletonPose(
                             calibrationController, pose, &binding)) {
                         LogBoth(
-                            "Controller pose binding OK: %u/%u parts, %u/%u joints, max anchor mismatch %.6f (calibration only; physics Step and game matrix write-back are disabled).",
+                            "Controller pose binding OK: %u/%u parts, %u/%u joints, %u measured capsule axes, %u terminal sphere proxies, mass %.2f kg, spans %.3f-%.3f gu, max anchor mismatch %.6f (calibration only; physics Step and game matrix write-back are disabled).",
                             static_cast<unsigned>(binding.boundPartCount),
                             static_cast<unsigned>(newdoll::kPartCount),
                             static_cast<unsigned>(binding.boundJointCount),
                             static_cast<unsigned>(newdoll::kJointCount),
+                            static_cast<unsigned>(binding.measuredCapsuleAxisCount),
+                            static_cast<unsigned>(binding.terminalSphereProxyCount),
+                            binding.totalMassKg,
+                            binding.minMeasuredSpan,
+                            binding.maxMeasuredSpan,
                             binding.maxAnchorMismatch
                         );
                     } else {
                         LogBoth(
-                            "Controller pose binding FAILED: %u/%u parts, %u/%u joints, max anchor mismatch %.6f.",
+                            "Controller pose binding FAILED: %u/%u parts, %u/%u joints, %u axes, %u spheres, mass %.2f kg, spans %.3f-%.3f gu, max anchor mismatch %.6f.",
                             static_cast<unsigned>(binding.boundPartCount),
                             static_cast<unsigned>(newdoll::kPartCount),
                             static_cast<unsigned>(binding.boundJointCount),
                             static_cast<unsigned>(newdoll::kJointCount),
+                            static_cast<unsigned>(binding.measuredCapsuleAxisCount),
+                            static_cast<unsigned>(binding.terminalSphereProxyCount),
+                            binding.totalMassKg,
+                            binding.minMeasuredSpan,
+                            binding.maxMeasuredSpan,
                             binding.maxAnchorMismatch
                         );
                     }
