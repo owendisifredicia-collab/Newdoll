@@ -19,6 +19,7 @@ namespace {
 FILE* gLogFile = nullptr;
 bool gLogBoneOrientations = true;
 bool gLogJointAnchors = true;
+bool gLogControllerBinding = true;
 
 void OpenFileLog()
 {
@@ -74,6 +75,8 @@ ON_MOD_LOAD()
         cfg->GetBool("log_bone_orientations", true, "Diagnostics");
     gLogJointAnchors =
         cfg->GetBool("log_joint_anchors", true, "Diagnostics");
+    gLogControllerBinding =
+        cfg->GetBool("log_controller_binding", true, "Diagnostics");
     cfg->Save();
 
     if (!enabled) {
@@ -121,6 +124,34 @@ ON_MOD_LOAD()
                     diagnostics.pedWorldPosition.z
                 );
                 return;
+            }
+
+            if (gLogControllerBinding) {
+                static unsigned int bindingSampleCount = 0;
+                if ((bindingSampleCount++ % 3u) == 0u) {
+                    newdoll::ActiveRagdollController calibrationController;
+                    newdoll::SkeletonControllerBindingDiagnostics binding{};
+                    if (newdoll::InitializeControllerFromSkeletonPose(
+                            calibrationController, pose, &binding)) {
+                        LogBoth(
+                            "Controller pose binding OK: %u/%u parts, %u/%u joints, max anchor mismatch %.6f (calibration only; physics Step and game matrix write-back are disabled).",
+                            static_cast<unsigned>(binding.boundPartCount),
+                            static_cast<unsigned>(newdoll::kPartCount),
+                            static_cast<unsigned>(binding.boundJointCount),
+                            static_cast<unsigned>(newdoll::kJointCount),
+                            binding.maxAnchorMismatch
+                        );
+                    } else {
+                        LogBoth(
+                            "Controller pose binding FAILED: %u/%u parts, %u/%u joints, max anchor mismatch %.6f.",
+                            static_cast<unsigned>(binding.boundPartCount),
+                            static_cast<unsigned>(newdoll::kPartCount),
+                            static_cast<unsigned>(binding.boundJointCount),
+                            static_cast<unsigned>(newdoll::kJointCount),
+                            binding.maxAnchorMismatch
+                        );
+                    }
+                }
             }
 
             if (diagnostics.hasPelvisBasisAlignment) {
