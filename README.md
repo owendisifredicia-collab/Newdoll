@@ -12,7 +12,7 @@ This branch contains an independent active-ragdoll controller core and a read-on
 - Joint-anchor positional correction and basic ground-plane contact.
 - Mapping from 19 GTA SA HAnim bone tags to 21 controller segments (two segment centres are derived).
 - Read-only HAnim matrix sampler using the pinned AML PSDK.
-- Optional player-only HAnim diagnostic after PreRenderAfterTest; disabled by default. Reports hierarchy, matrix, bone-tag, and per-matrix validation failures plus the valid-tag count.
+- Optional player-only HAnim diagnostic after PreRenderAfterTest; disabled by default. Reports hierarchy, matrix, bone-tag, and per-matrix validation failures plus the valid-tag count, rejected matrix position, ped world position, hierarchy flags, and resolved node ID.
 - Host-side controller and skeleton-mapping tests, plus Android ARM64 AML build.
 
 **Important:** this is not yet a playable in-game ragdoll. The diagnostic hook only reads player bone matrices and logs a few positions. World-space conversion, per-ped physics ownership, GTA world/vehicle collision, skeleton write-back, damage reactions, and safe get-up handoff remain pending. The plugin does not modify peds in this build.
