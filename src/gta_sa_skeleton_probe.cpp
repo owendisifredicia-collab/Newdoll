@@ -5,6 +5,7 @@
 #include <aml-psdk/renderware/RpClump.h>
 #include <aml-psdk/renderware/RpHAnim.h>
 #include <aml-psdk/renderware/RpSkin.h>
+#include <aml-psdk/renderware/RwFrame.h>
 #include <aml-psdk/renderware/RwMatrix.h>
 
 #include <cmath>
@@ -44,15 +45,17 @@ RwV3d Cross(const RwV3d& a, const RwV3d& b) {
     };
 }
 
-float NormalizedBasisDot(const RwV3d& a, const RwV3d& b) {
-    const float denominatorSquared = Dot(a, a) * Dot(b, b);
-    if (!IsFinite(denominatorSquared) || denominatorSquared <= 1.0e-8f) return 0.0f;
-    return Dot(a, b) / std::sqrt(denominatorSquared);
+std::array<Vec3, 3> MatrixAxes(const RwMatrix& matrix) {
+    return {{
+        {matrix.right.x, matrix.right.y, matrix.right.z},
+        {matrix.up.x, matrix.up.y, matrix.up.z},
+        {matrix.at.x, matrix.at.y, matrix.at.z}
+    }};
 }
 
 // The pinned PSDK CMatrix vector transform treats right/up/at as the matrix
-// columns. A host test validates quaternion extraction; the live pelvis/ped
-// basis-dot diagnostic checks the same axes during gameplay before write-back.
+// columns. All relative-orientation diagnostics are read-only and use the
+// same right/forward/up axis order as the host-tested bridge helper.
 bool MatrixToTransform(
     const RwMatrix& matrix,
     Transform& out,
@@ -221,6 +224,9 @@ bool CaptureGtaSaSkeletonPose(
     }
 
     std::array<Transform, kGtaSaBoneCount> source{};
+    std::array<RwInt32, kGtaSaBoneCount> boneMatrixIndices{};
+    boneMatrixIndices.fill(-1);
+    std::array<RwFrame*, kGtaSaBoneCount> boneFrames{};
     for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
         const std::int32_t boneTag = static_cast<std::int32_t>(kGtaSaBoneTags[i]);
         const RwInt32 index = RpHAnimIDGetIndex(hierarchy, static_cast<RwInt32>(boneTag));
@@ -251,26 +257,19 @@ bool CaptureGtaSaSkeletonPose(
             continue;
         }
 
-        // Compare the world-space pelvis axes against the ped CMatrix axes before
-        // converting to local space. RenderWare/CMatrix basis columns are
-        // right (+X), up/forward (+Y), and at/world-up (+Z).
+        boneMatrixIndices[i] = index;
+        if (hierarchy->pNodeInfo) {
+            boneFrames[i] = hierarchy->pNodeInfo[index].pFrame;
+        }
+
+        // Preserve the original pelvis-only line for easy comparison with old
+        // logs; the same tested basis helper now powers all per-bone matrices.
         if (hierarchyIsWorldSpace && i == 0) {
-            const RwMatrix& pelvisMatrix = matrices[index];
-            report.hasPelvisBasisAlignment = true;
-            // Relative rotation R = transpose(pedWorldBasis) * pelvisWorldBasis.
-            // Each entry is the dot product of one ped axis (row) and one
-            // pelvis axis (column), expressed in the ped's local basis.
-            report.pelvisRelativeBasis = {{
-                NormalizedBasisDot(pedRwMatrix.right, pelvisMatrix.right),
-                NormalizedBasisDot(pedRwMatrix.right, pelvisMatrix.up),
-                NormalizedBasisDot(pedRwMatrix.right, pelvisMatrix.at),
-                NormalizedBasisDot(pedRwMatrix.up, pelvisMatrix.right),
-                NormalizedBasisDot(pedRwMatrix.up, pelvisMatrix.up),
-                NormalizedBasisDot(pedRwMatrix.up, pelvisMatrix.at),
-                NormalizedBasisDot(pedRwMatrix.at, pelvisMatrix.right),
-                NormalizedBasisDot(pedRwMatrix.at, pelvisMatrix.up),
-                NormalizedBasisDot(pedRwMatrix.at, pelvisMatrix.at)
-            }};
+            report.hasPelvisBasisAlignment = RelativeBasis(
+                MatrixAxes(pedRwMatrix),
+                MatrixAxes(matrices[index]),
+                report.pelvisRelativeBasis
+            );
         }
 
         if (hierarchyIsWorldSpace) {
@@ -301,6 +300,57 @@ bool CaptureGtaSaSkeletonPose(
     // Keep checking all source tags so validBoneCount is the total, not just
     // the number preceding the first bad bone. Never build a partial pose.
     if (report.validBoneCount != kGtaSaBoneCount) return false;
+
+    // HAnim matrices are world-space for the ordinary GTA SA player hierarchy.
+    // Derive both root-relative and nearest sampled ancestor-relative rotations
+    // from the live frame tree. Do not assume a hand-authored parent table.
+    if (hierarchyIsWorldSpace) {
+        const std::array<Vec3, 3> pedAxes = MatrixAxes(pedRwMatrix);
+        bool allRootOrientationsValid = true;
+
+        for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
+            auto& bone = report.boneOrientations[i];
+            bone.boneTag = kGtaSaBoneTags[i];
+
+            const RwMatrix& boneMatrix = matrices[boneMatrixIndices[i]];
+            const auto boneAxes = MatrixAxes(boneMatrix);
+            if (!RelativeBasis(pedAxes, boneAxes, bone.rootRelativeBasis)) {
+                allRootOrientationsValid = false;
+                break;
+            }
+            bone.hasRootRelativeBasis = true;
+
+            // Walk the actual RwFrame parent chain until the closest ancestor
+            // that is also one of the 19 sampled GTA SA bones is found.
+            RwFrame* ancestor = boneFrames[i] ? RwFrameGetParent(boneFrames[i]) : nullptr;
+            std::int32_t parentIndex = -1;
+            for (std::int32_t depth = 0;
+                 ancestor && depth < hierarchy->numNodes;
+                 ++depth) {
+                for (std::size_t candidate = 0; candidate < kGtaSaBoneCount; ++candidate) {
+                    if (candidate != i && boneFrames[candidate] == ancestor) {
+                        parentIndex = static_cast<std::int32_t>(candidate);
+                        break;
+                    }
+                }
+                if (parentIndex >= 0) break;
+                ancestor = RwFrameGetParent(ancestor);
+            }
+
+            if (parentIndex >= 0) {
+                const std::size_t parent = static_cast<std::size_t>(parentIndex);
+                bone.parentBoneTag = kGtaSaBoneTags[parent];
+                const auto parentAxes = MatrixAxes(matrices[boneMatrixIndices[parent]]);
+                bone.hasParentRelativeBasis = RelativeBasis(
+                    parentAxes,
+                    boneAxes,
+                    bone.parentRelativeBasis
+                );
+            }
+        }
+
+        report.hasBoneOrientationDiagnostics = allRootOrientationsValid;
+    }
 
     // Object-space pose only. No entity matrix, physics state, animation flags,
     // ped fields, frame matrices, or HAnim matrices are modified here.
