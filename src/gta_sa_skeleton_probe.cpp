@@ -50,9 +50,9 @@ float NormalizedBasisDot(const RwV3d& a, const RwV3d& b) {
     return Dot(a, b) / std::sqrt(denominatorSquared);
 }
 
-// RenderWare stores orthogonal basis vectors as right/up/at. They are treated
-// as the columns of the rotation matrix here; validate this convention in-game
-// before any skeleton write-back is implemented.
+// The pinned PSDK CMatrix vector transform treats right/up/at as the matrix
+// columns. A host test validates quaternion extraction; the live pelvis/ped
+// basis-dot diagnostic checks the same axes during gameplay before write-back.
 bool MatrixToTransform(
     const RwMatrix& matrix,
     Transform& out,
