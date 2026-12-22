@@ -54,8 +54,40 @@ bool BuildSkeletonPose(
     const std::array<Transform, kGtaSaBoneCount>& source,
     SkeletonPose& output);
 
+enum class SkeletonProbeFailure : std::uint8_t {
+    None = 0,
+    NullPed,
+    MissingClump,
+    MissingSkinHierarchy,
+    InvalidHierarchy,
+    MissingMatrixArray,
+    MissingBoneTag,
+    BoneIndexOutOfRange,
+    NonFiniteMatrix,
+    InvalidBasisLength,
+    NonOrthogonalBasis,
+    InvalidHandedness,
+    PositionOutOfRange,
+    QuaternionConversion,
+    InvalidQuaternion,
+    SkeletonBridgeRejected
+};
+
+struct SkeletonProbeDiagnostics {
+    SkeletonProbeFailure failure = SkeletonProbeFailure::None;
+    std::int32_t failedBoneTag = -1;
+    std::int32_t nodeIndex = -1;
+    std::size_t validBoneCount = 0;
+};
+
+const char* SkeletonProbeFailureName(SkeletonProbeFailure failure);
+
 // Read-only sampler. It does not update animation or write RenderWare matrices.
+// Diagnostics report the first failure while still checking all 19 source tags.
 // This function is compiled only for the Android AML target.
-bool CaptureGtaSaSkeletonPose(CPed* ped, SkeletonPose& output);
+bool CaptureGtaSaSkeletonPose(
+    CPed* ped,
+    SkeletonPose& output,
+    SkeletonProbeDiagnostics* diagnostics = nullptr);
 
 } // namespace newdoll
