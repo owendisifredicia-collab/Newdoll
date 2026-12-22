@@ -17,6 +17,7 @@ MYMODCFG(net.owendisifredicia.newdoll, Newdoll, 0.1, Owen)
 
 namespace {
 FILE* gLogFile = nullptr;
+bool gLogBoneOrientations = true;
 
 void OpenFileLog()
 {
@@ -68,7 +69,7 @@ ON_MOD_LOAD()
     const bool debug = cfg->GetBool("debug", true, "General");
     const bool probePlayerSkeleton =
         cfg->GetBool("probe_player_skeleton", false, "Diagnostics");
-    const bool logBoneOrientations =
+    gLogBoneOrientations =
         cfg->GetBool("log_bone_orientations", true, "Diagnostics");
     cfg->Save();
 
@@ -86,7 +87,7 @@ ON_MOD_LOAD()
     LogBoth("Skeleton sampler is read-only; no physics or matrix write-back is active.");
 
     if (probePlayerSkeleton) {
-        Events::pedPreRenderEvent += [logBoneOrientations](CPed* ped) {
+        Events::pedPreRenderEvent += [](CPed* ped) {
             if (!ped || !ped->IsPlayer()) return;
 
             // PreRenderAfterTest has already updated the ped's HAnim matrices.
@@ -129,7 +130,7 @@ ON_MOD_LOAD()
                 );
             }
 
-            if (logBoneOrientations && diagnostics.hasBoneOrientationDiagnostics) {
+            if (gLogBoneOrientations && diagnostics.hasBoneOrientationDiagnostics) {
                 for (std::size_t i = 0; i < newdoll::kGtaSaBoneCount; ++i) {
                     const auto& bone = diagnostics.boneOrientations[i];
                     if (!bone.hasRootRelativeBasis) continue;
@@ -162,7 +163,7 @@ ON_MOD_LOAD()
                         );
                     }
                 }
-            } else if (logBoneOrientations && !diagnostics.hasBoneOrientationDiagnostics) {
+            } else if (gLogBoneOrientations && !diagnostics.hasBoneOrientationDiagnostics) {
                 LogBoth("HAnim per-bone relative orientation unavailable (hierarchy is not world-space or basis validation failed).");
             }
 
