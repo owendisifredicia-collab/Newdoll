@@ -1,5 +1,6 @@
 #include "skeleton_bridge.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
