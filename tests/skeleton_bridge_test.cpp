@@ -67,6 +67,26 @@ int main() {
     assert(std::fabs(childLocal.rotation.z) < 1.0e-4f);
     assert(std::fabs(childLocal.rotation.w - 1.0f) < 1.0e-4f);
 
+    // Also verify a non-identity child rotation survives parent removal.
+    const float sin15 = std::sin(15.0f * 3.1415926535f / 180.0f);
+    const float cos15 = std::cos(15.0f * 3.1415926535f / 180.0f);
+    Transform rotatedChildWorld{};
+    rotatedChildWorld.position = {98.0f, -49.0f, 15.0f}; // parent + Rz(90)*(1,2,3)
+    rotatedChildWorld.rotation = {
+        halfSqrt * sin15,
+        halfSqrt * sin15,
+        halfSqrt * cos15,
+        halfSqrt * cos15
+    };
+    assert(WorldToLocalTransform(rotatedChildWorld, parentWorld, childLocal));
+    assert(std::fabs(childLocal.position.x - 1.0f) < 1.0e-4f);
+    assert(std::fabs(childLocal.position.y - 2.0f) < 1.0e-4f);
+    assert(std::fabs(childLocal.position.z - 3.0f) < 1.0e-4f);
+    assert(std::fabs(childLocal.rotation.x - sin15) < 1.0e-4f);
+    assert(std::fabs(childLocal.rotation.y) < 1.0e-4f);
+    assert(std::fabs(childLocal.rotation.z) < 1.0e-4f);
+    assert(std::fabs(childLocal.rotation.w - cos15) < 1.0e-4f);
+
     Transform invalidWorld = childWorld;
     invalidWorld.rotation = {0.0f, 0.0f, 0.0f, 0.0f};
     assert(!WorldToLocalTransform(invalidWorld, parentWorld, childLocal));
