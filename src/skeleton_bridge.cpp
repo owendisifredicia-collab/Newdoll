@@ -110,4 +110,60 @@ bool BuildSkeletonPose(
     return true;
 }
 
+namespace {
+
+Quat Conjugate(const Quat& q) {
+    return {-q.x, -q.y, -q.z, q.w};
+}
+
+Quat Multiply(const Quat& a, const Quat& b) {
+    return {
+        a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
+        a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+        a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w,
+        a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z
+    };
+}
+
+Vec3 RotateVector(const Quat& rotation, const Vec3& vector) {
+    const Vec3 qv{rotation.x, rotation.y, rotation.z};
+    const Vec3 cross1{
+        qv.y*vector.z - qv.z*vector.y,
+        qv.z*vector.x - qv.x*vector.z,
+        qv.x*vector.y - qv.y*vector.x
+    };
+    const Vec3 cross2{
+        qv.y*cross1.z - qv.z*cross1.y,
+        qv.z*cross1.x - qv.x*cross1.z,
+        qv.x*cross1.y - qv.y*cross1.x
+    };
+    return {
+        vector.x + 2.0f*(rotation.w*cross1.x + cross2.x),
+        vector.y + 2.0f*(rotation.w*cross1.y + cross2.y),
+        vector.z + 2.0f*(rotation.w*cross1.z + cross2.z)
+    };
+}
+
+} // namespace
+
+bool WorldToLocalTransform(
+    const Transform& world,
+    const Transform& parentWorld,
+    Transform& local) {
+    if (!IsValidTransform(world) || !IsValidTransform(parentWorld)) {
+        local = {};
+        return false;
+    }
+
+    const Quat inverseParent = Conjugate(Normalize(parentWorld.rotation));
+    const Vec3 offset{
+        world.position.x - parentWorld.position.x,
+        world.position.y - parentWorld.position.y,
+        world.position.z - parentWorld.position.z
+    };
+    local.position = RotateVector(inverseParent, offset);
+    local.rotation = Normalize(Multiply(inverseParent, Normalize(world.rotation)));
+    return IsValidTransform(local);
+}
+
 } // namespace newdoll
