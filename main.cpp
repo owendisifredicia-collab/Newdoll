@@ -86,7 +86,7 @@ ON_MOD_LOAD()
     LogBoth("Skeleton sampler is read-only; no physics or matrix write-back is active.");
 
     if (probePlayerSkeleton) {
-        Events::pedPreRenderEvent += [](CPed* ped) {
+        Events::pedPreRenderEvent += [logBoneOrientations](CPed* ped) {
             if (!ped || !ped->IsPlayer()) return;
 
             // PreRenderAfterTest has already updated the ped's HAnim matrices.
