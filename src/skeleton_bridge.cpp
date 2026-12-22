@@ -83,7 +83,8 @@ bool RelativeBasis(
                 referenceAxes[row].x * targetAxes[column].x +
                 referenceAxes[row].y * targetAxes[column].y +
                 referenceAxes[row].z * targetAxes[column].z;
-            const float denominator = std::sqrt(referenceLengthSq * targetLengthSq);
+            const float denominator = std::sqrt(referenceLengthSq) * std::sqrt(targetLengthSq);
+            if (!std::isfinite(denominator) || denominator <= 1.0e-6f) return false;
             const float value = dot / denominator;
             if (!std::isfinite(value)) return false;
             relativeBasis[row * 3 + column] = value;
