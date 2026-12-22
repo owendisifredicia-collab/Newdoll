@@ -56,6 +56,7 @@ jobs:
 
       - name: Fetch pinned AML PSDK
         run: |
+          mkdir -p deps
           git clone --filter=blob:none https://github.com/AndroidModLoader/aml-psdk.git deps/aml-psdk
           git -C deps/aml-psdk checkout bab55f8278a897785d7a34cf4a1d6e2b4f66a906
 
