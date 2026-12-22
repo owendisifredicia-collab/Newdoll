@@ -54,6 +54,44 @@ Transform Midpoint(const Transform& a, const Transform& b) {
 
 } // namespace
 
+bool RelativeBasis(
+    const std::array<Vec3, 3>& referenceAxes,
+    const std::array<Vec3, 3>& targetAxes,
+    std::array<float, 9>& relativeBasis) {
+    relativeBasis = {};
+    for (std::size_t row = 0; row < 3; ++row) {
+        if (!IsFinite(referenceAxes[row])) return false;
+        const float referenceLengthSq =
+            referenceAxes[row].x * referenceAxes[row].x +
+            referenceAxes[row].y * referenceAxes[row].y +
+            referenceAxes[row].z * referenceAxes[row].z;
+        if (!std::isfinite(referenceLengthSq) || referenceLengthSq <= 1.0e-8f) {
+            return false;
+        }
+
+        for (std::size_t column = 0; column < 3; ++column) {
+            if (!IsFinite(targetAxes[column])) return false;
+            const float targetLengthSq =
+                targetAxes[column].x * targetAxes[column].x +
+                targetAxes[column].y * targetAxes[column].y +
+                targetAxes[column].z * targetAxes[column].z;
+            if (!std::isfinite(targetLengthSq) || targetLengthSq <= 1.0e-8f) {
+                return false;
+            }
+
+            const float dot =
+                referenceAxes[row].x * targetAxes[column].x +
+                referenceAxes[row].y * targetAxes[column].y +
+                referenceAxes[row].z * targetAxes[column].z;
+            const float denominator = std::sqrt(referenceLengthSq * targetLengthSq);
+            const float value = dot / denominator;
+            if (!std::isfinite(value)) return false;
+            relativeBasis[row * 3 + column] = value;
+        }
+    }
+    return true;
+}
+
 bool QuaternionFromBasis(
     const Vec3& right,
     const Vec3& up,
@@ -236,6 +274,31 @@ bool WorldToLocalTransform(
     local.position = RotateVector(inverseParent, offset);
     local.rotation = Normalize(Multiply(inverseParent, Normalize(world.rotation)));
     return IsValidTransform(local);
+}
+
+const char* GtaSaBoneName(std::int32_t boneTag) {
+    switch (boneTag) {
+        case BONE_PELVIS: return "Pelvis";
+        case BONE_SPINE: return "Spine";
+        case BONE_SPINE1: return "Spine1";
+        case BONE_NECK: return "Neck";
+        case BONE_HEAD: return "Head";
+        case BONE_R_CLAVICLE: return "RightClavicle";
+        case BONE_R_UPPER_ARM: return "RightUpperArm";
+        case BONE_R_FORE_ARM: return "RightForearm";
+        case BONE_R_HAND: return "RightHand";
+        case BONE_L_CLAVICLE: return "LeftClavicle";
+        case BONE_L_UPPER_ARM: return "LeftUpperArm";
+        case BONE_L_FORE_ARM: return "LeftForearm";
+        case BONE_L_HAND: return "LeftHand";
+        case BONE_L_THIGH: return "LeftThigh";
+        case BONE_L_CALF: return "LeftCalf";
+        case BONE_L_FOOT: return "LeftFoot";
+        case BONE_R_THIGH: return "RightThigh";
+        case BONE_R_CALF: return "RightCalf";
+        case BONE_R_FOOT: return "RightFoot";
+        default: return "Unknown";
+    }
 }
 
 } // namespace newdoll
