@@ -335,8 +335,8 @@ bool CaptureGtaSaSkeletonPose(
     if (report.validBoneCount != kGtaSaBoneCount) return false;
 
     // HAnim matrices are world-space for the ordinary GTA SA player hierarchy.
-    // Derive both root-relative and nearest sampled ancestor-relative rotations
-    // from the live frame tree. Do not assume a hand-authored parent table.
+    // Derive root-relative and nearest sampled-ancestor orientations using the
+    // topology reconstructed from nodeIndex and PUSH/POP traversal flags.
     if (hierarchyIsWorldSpace) {
         const std::array<Vec3, 3> pedAxes = MatrixAxes(pedRwMatrix);
         bool allRootOrientationsValid = true;
