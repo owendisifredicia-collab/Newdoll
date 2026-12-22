@@ -44,13 +44,6 @@ RwV3d Cross(const RwV3d& a, const RwV3d& b) {
     };
 }
 
-Quat Normalize(const Quat& q) {
-    const float norm = std::sqrt(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w);
-    if (norm <= 1.0e-6f || !IsFinite(norm)) return {};
-    const float inv = 1.0f / norm;
-    return {q.x*inv, q.y*inv, q.z*inv, q.w*inv};
-}
-
 // RenderWare stores orthogonal basis vectors as right/up/at. They are treated
 // as the columns of the rotation matrix here; validate this convention in-game
 // before any skeleton write-back is implemented.
@@ -179,7 +172,11 @@ void RecordFailure(
     diagnostics.failure = failure;
     diagnostics.failedBoneTag = boneTag;
     diagnostics.nodeIndex = nodeIndex;
-}const char* SkeletonProbeFailureName(SkeletonProbeFailure failure) {
+}
+
+} // namespace
+
+const char* SkeletonProbeFailureName(SkeletonProbeFailure failure) {
     switch (failure) {
         case SkeletonProbeFailure::None: return "none";
         case SkeletonProbeFailure::NullPed: return "null-ped";
