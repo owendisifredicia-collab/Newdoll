@@ -76,6 +76,41 @@ int main() {
     SkeletonPose pose{};
     assert(BuildSkeletonPose(source, pose));
     assert(pose.valid);
+
+    // Bind the sampled 21-part pose and all 20 shared anchors into the
+    // controller without advancing its physics simulation.
+    ActiveRagdollController boundController;
+    SkeletonControllerBindingDiagnostics bindingDiagnostics{};
+    assert(InitializeControllerFromSkeletonPose(
+        boundController, pose, &bindingDiagnostics));
+    assert(bindingDiagnostics.boundPartCount == kPartCount);
+    assert(bindingDiagnostics.boundJointCount == kJointCount);
+    assert(bindingDiagnostics.maxAnchorMismatch < 1.0e-4f);
+    for (std::size_t i = 0; i < kPartCount; ++i) {
+        assert(std::fabs(
+            boundController.Part(i).transform.position.x -
+            pose.parts[i].position.x) < 1.0e-5f);
+        assert(std::fabs(
+            boundController.Part(i).transform.position.y -
+            pose.parts[i].position.y) < 1.0e-5f);
+        assert(std::fabs(
+            boundController.Part(i).transform.position.z -
+            pose.parts[i].position.z) < 1.0e-5f);
+    }
+    for (std::size_t i = 0; i < kJointCount; ++i) {
+        assert(boundController.Joint(i).parentAnchor.x ==
+               pose.jointAnchors[i].parentLocal.x);
+        assert(boundController.Joint(i).childAnchor.x ==
+               pose.jointAnchors[i].childLocal.x);
+    }
+
+    SkeletonPose invalidBindingPose = pose;
+    invalidBindingPose.jointAnchors[4].valid = false;
+    ActiveRagdollController rejectedController;
+    SkeletonControllerBindingDiagnostics rejectedBindingDiagnostics{};
+    assert(!InitializeControllerFromSkeletonPose(
+        rejectedController, invalidBindingPose, &rejectedBindingDiagnostics));
+
     assert(pose.parts[0].position.x == 0.0f);
     assert(std::fabs(pose.parts[1].position.z + 3.0f) < 1.0e-4f);
     assert(std::fabs(pose.parts[2].position.y - 0.5f) < 1.0e-4f);
