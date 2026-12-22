@@ -94,8 +94,16 @@ ON_MOD_LOAD()
             playerPreRenderCount = 0;
 
             newdoll::SkeletonPose pose{};
-            if (!newdoll::CaptureGtaSaSkeletonPose(ped, pose)) {
-                LogBoth("HAnim probe: no valid player skeleton pose (missing tag or invalid matrix).");
+            newdoll::SkeletonProbeDiagnostics diagnostics{};
+            if (!newdoll::CaptureGtaSaSkeletonPose(ped, pose, &diagnostics)) {
+                LogBoth(
+                    "HAnim probe FAILED: %s | valid bones %u/%u | failed tag %d | node index %d",
+                    newdoll::SkeletonProbeFailureName(diagnostics.failure),
+                    static_cast<unsigned>(diagnostics.validBoneCount),
+                    static_cast<unsigned>(newdoll::kGtaSaBoneCount),
+                    diagnostics.failedBoneTag,
+                    diagnostics.nodeIndex
+                );
                 return;
             }
 
@@ -104,7 +112,9 @@ ON_MOD_LOAD()
             const auto& leftFoot = pose.parts[3].position;
             const auto& rightFoot = pose.parts[6].position;
             LogBoth(
-                "HAnim probe OK (object-space): pelvis %.2f %.2f %.2f | head %.2f %.2f %.2f | feet Z %.2f / %.2f",
+                "HAnim probe OK (object-space, %u/%u bones): pelvis %.2f %.2f %.2f | head %.2f %.2f %.2f | feet Z %.2f / %.2f",
+                static_cast<unsigned>(diagnostics.validBoneCount),
+                static_cast<unsigned>(newdoll::kGtaSaBoneCount),
                 pelvis.x, pelvis.y, pelvis.z,
                 head.x, head.y, head.z,
                 leftFoot.z, rightFoot.z
