@@ -25,7 +25,7 @@ ON_MOD_LOAD()
     }
 
     logger->Info("Active-ragdoll core initialized (21 parts / 20 joints, 60 Hz).");
-    logger->Info("Skeleton/physics game adapter is not attached yet; no ped is modified in this build.");
+    logger->Info("Read-only GTA SA HAnim probe compiled; no ped hook or matrix write-back is active.");
 
     if (debug) {
         for (std::size_t i = 0; i < newdoll::kPartCount; ++i) {
