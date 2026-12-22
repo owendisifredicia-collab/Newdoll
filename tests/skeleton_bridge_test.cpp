@@ -88,6 +88,33 @@ int main() {
     Quat rejectedBasis{};
     assert(!QuaternionFromBasis(rwRight, rwForward, {0.0f, 0.0f, -1.0f}, rejectedBasis));
 
+    // Relative basis uses R_reference^T * R_target. This +90 degree Z
+    // rotation should preserve a clear, right-handed axis mapping.
+    const std::array<Vec3, 3> identityAxes = {{
+        {1.0f, 0.0f, 0.0f},
+        {0.0f, 1.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f}
+    }};
+    const std::array<Vec3, 3> rotatedAxes = {{
+        {0.0f, 1.0f, 0.0f},
+        {-1.0f, 0.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f}
+    }};
+    std::array<float, 9> relativeBasis{};
+    assert(RelativeBasis(identityAxes, rotatedAxes, relativeBasis));
+    const std::array<float, 9> expectedRelative = {{
+        0.0f, -1.0f, 0.0f,
+        1.0f,  0.0f, 0.0f,
+        0.0f,  0.0f, 1.0f
+    }};
+    for (std::size_t i = 0; i < relativeBasis.size(); ++i) {
+        assert(std::fabs(relativeBasis[i] - expectedRelative[i]) < 1.0e-4f);
+    }
+
+    auto degenerateAxes = identityAxes;
+    degenerateAxes[1] = {0.0f, 0.0f, 0.0f};
+    assert(!RelativeBasis(degenerateAxes, rotatedAxes, relativeBasis));
+
     // A world-space child 1 unit along a parent's rotated local X axis
     // must return to (1, 0, 0) in parent-local space.
     Transform parentWorld{};
