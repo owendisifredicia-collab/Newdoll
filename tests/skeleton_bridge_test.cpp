@@ -183,9 +183,57 @@ int main() {
     assert(std::fabs(childLocal.rotation.z) < 1.0e-4f);
     assert(std::fabs(childLocal.rotation.w - cos15) < 1.0e-4f);
 
+    // Applying one additional world transform to both bones must not change
+    // the recovered parent-local offset or relative orientation.
+    auto multiplyQuaternions = [](const Quat& a, const Quat& b) {
+        return Quat{
+            a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
+            a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+            a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w,
+            a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z
+        };
+    };
+    Transform globalTransform{};
+    globalTransform.position = {-31.0f, 44.0f, 8.0f};
+    globalTransform.rotation = {
+        0.0f, 0.0f,
+        std::sin(22.5f * 3.1415926535f / 180.0f),
+        std::cos(22.5f * 3.1415926535f / 180.0f)
+    };
+    auto applyGlobalTransform = [&](const Transform& localTransform) {
+        Transform worldTransform{};
+        const Vec3 rotated = rotateByQuaternion(
+            globalTransform.rotation, localTransform.position);
+        worldTransform.position = {
+            rotated.x + globalTransform.position.x,
+            rotated.y + globalTransform.position.y,
+            rotated.z + globalTransform.position.z
+        };
+        worldTransform.rotation =
+            multiplyQuaternions(globalTransform.rotation, localTransform.rotation);
+        return worldTransform;
+    };
+    const Transform globallyMovedParent = applyGlobalTransform(parentWorld);
+    const Transform globallyMovedChild = applyGlobalTransform(childWorld);
+    Transform invariantLocal{};
+    assert(WorldToLocalTransform(
+        globallyMovedChild, globallyMovedParent, invariantLocal));
+    assert(std::fabs(invariantLocal.position.x - 1.0f) < 1.0e-4f);
+    assert(std::fabs(invariantLocal.position.y) < 1.0e-4f);
+    assert(std::fabs(invariantLocal.position.z) < 1.0e-4f);
+    assert(std::fabs(invariantLocal.rotation.z) < 1.0e-4f);
+    assert(std::fabs(invariantLocal.rotation.w - 1.0f) < 1.0e-4f);
+
+    // Invalid or degenerate parent/child transforms must be rejected.
     Transform invalidWorld = childWorld;
     invalidWorld.rotation = {0.0f, 0.0f, 0.0f, 0.0f};
     assert(!WorldToLocalTransform(invalidWorld, parentWorld, childLocal));
+    Transform invalidParent = parentWorld;
+    invalidParent.rotation = {0.0f, 0.0f, 0.0f, 0.0f};
+    assert(!WorldToLocalTransform(childWorld, invalidParent, childLocal));
+    invalidParent = parentWorld;
+    invalidParent.position.x = std::numeric_limits<float>::quiet_NaN();
+    assert(!WorldToLocalTransform(childWorld, invalidParent, childLocal));
 
     std::cout << "Newdoll skeleton bridge tests passed: 19 tags mapped to 21 controller parts.\n";
     return 0;
