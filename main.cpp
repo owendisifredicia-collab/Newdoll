@@ -9,6 +9,7 @@
 #include "src/skeleton_bridge.hpp"
 
 #include <cstdio>
+#include <cstdarg>
 #include <ctime>
 #include <string>
 
