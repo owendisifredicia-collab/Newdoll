@@ -70,6 +70,86 @@ int main() {
     assert(axisController.Part(0).transform.position.z > 0.50f);
     assert(axisStats.groundContacts == 1);
 
-    std::cout << "Newdoll core tests passed: 21 parts, 20 joints, per-body capsule axes, finite 60 Hz simulation.\n";
+    // Body contact: two non-adjacent sphere proxies separate, while their
+    // direct joint neighbours remain governed by the shared joint anchor.
+    ControllerSettings collisionSettings{};
+    collisionSettings.gravity = {0.0f, 0.0f, 0.0f};
+    collisionSettings.linearDamping = 0.0f;
+    collisionSettings.angularDamping = 0.0f;
+    collisionSettings.groundCollision = false;
+    collisionSettings.bodyCollision = true;
+    collisionSettings.muscleMotors = false;
+
+    auto disableAllParts = [](ActiveRagdollController& target) {
+        for (std::size_t i = 0; i < kPartCount; ++i) {
+            BodyPart disabled = target.Part(i);
+            disabled.enabled = false;
+            assert(target.SetPart(i, disabled));
+        }
+    };
+    auto centreDistance = [](const Vec3& lhs, const Vec3& rhs) {
+        const float x = lhs.x - rhs.x;
+        const float y = lhs.y - rhs.y;
+        const float z = lhs.z - rhs.z;
+        return std::sqrt(x*x + y*y + z*z);
+    };
+
+    ActiveRagdollController sphereCollision;
+    disableAllParts(sphereCollision);
+    sphereCollision.SetSettings(collisionSettings);
+    BodyPart sphereA{};
+    sphereA.enabled = true;
+    sphereA.mass = 1.0f;
+    sphereA.radius = 0.10f;
+    sphereA.halfLength = 0.0f;
+    sphereA.transform.position = {0.0f, 0.0f, 1.0f};
+    BodyPart sphereB = sphereA;
+    sphereB.mass = 3.0f;
+    sphereB.transform.position = {0.15f, 0.0f, 1.0f};
+    assert(sphereCollision.SetPart(0, sphereA));
+    assert(sphereCollision.SetPart(2, sphereB));
+    StepStats sphereContactStats{};
+    assert(sphereCollision.Step(kFixedStep, &sphereContactStats));
+    assert(sphereContactStats.bodyPairsTested == 1);
+    assert(sphereContactStats.bodyContacts == 1);
+    const float separatedSphereDistance = centreDistance(
+        sphereCollision.Part(0).transform.position,
+        sphereCollision.Part(2).transform.position);
+    assert(separatedSphereDistance > 0.19f && separatedSphereDistance < 0.21f);
+
+    // A finite capsule must collide with a sphere beside its centre-line,
+    // including when the closest point is away from the capsule centre.
+    ActiveRagdollController capsuleCollision;
+    disableAllParts(capsuleCollision);
+    capsuleCollision.SetSettings(collisionSettings);
+    BodyPart capsule = sphereA;
+    capsule.radius = 0.05f;
+    capsule.halfLength = 0.25f;
+    capsule.capsuleAxisLocal = {1.0f, 0.0f, 0.0f};
+    BodyPart nearbySphere = sphereA;
+    nearbySphere.radius = 0.05f;
+    nearbySphere.transform.position = {0.20f, 0.06f, 1.0f};
+    assert(capsuleCollision.SetPart(0, capsule));
+    assert(capsuleCollision.SetPart(2, nearbySphere));
+    StepStats capsuleContactStats{};
+    assert(capsuleCollision.Step(kFixedStep, &capsuleContactStats));
+    assert(capsuleContactStats.bodyContacts == 1);
+
+    // The pelvis and left thigh are directly jointed: self-collision must not
+    // push apart their shared connection.
+    ActiveRagdollController neighbourCollision;
+    disableAllParts(neighbourCollision);
+    neighbourCollision.SetSettings(collisionSettings);
+    BodyPart neighbourA = sphereA;
+    BodyPart neighbourB = sphereA;
+    neighbourB.transform.position = {0.05f, 0.0f, 1.0f};
+    assert(neighbourCollision.SetPart(0, neighbourA));
+    assert(neighbourCollision.SetPart(1, neighbourB));
+    StepStats neighbourStats{};
+    assert(neighbourCollision.Step(kFixedStep, &neighbourStats));
+    assert(neighbourStats.bodyPairsTested == 0);
+    assert(neighbourStats.bodyContacts == 0);
+
+    std::cout << "Newdoll core tests passed: 21 parts, joint anchors, capsule axes, body contacts, finite 60 Hz simulation.\n";
     return 0;
 }

@@ -58,11 +58,14 @@ struct ControllerSettings {
     float groundHeight = 0.0f;
     float groundFriction = 0.72f;
     float groundRestitution = 0.02f;
+    float bodyRestitution = 0.02f;
+    float bodyFriction = 0.25f;
     float linearDamping = 0.025f;
     float angularDamping = 0.04f;
     float maxFrameDelta = 0.10f;
     std::uint32_t maxSubsteps = 8;
     bool groundCollision = true;
+    bool bodyCollision = false;
     bool muscleMotors = true;
 };
 
@@ -70,6 +73,8 @@ struct StepStats {
     std::uint32_t substeps = 0;
     std::uint32_t clampedAnchors = 0;
     std::uint32_t groundContacts = 0;
+    std::uint32_t bodyPairsTested = 0;
+    std::uint32_t bodyContacts = 0;
     bool finite = true;
 };
 
@@ -104,6 +109,7 @@ private:
     void ApplyMuscleMotors();
     void IntegrateBodies();
     void SolveJointAnchors(StepStats& stats);
+    void SolveBodyContacts(StepStats& stats);
     void SolveGroundContacts(StepStats& stats);
 
     std::array<BodyPart, kPartCount> parts_{};

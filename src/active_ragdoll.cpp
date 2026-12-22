@@ -28,6 +28,56 @@ Vec3 Cross(const Vec3& a, const Vec3& b) {
 }
 float LengthSquared(const Vec3& v) { return Dot(v, v); }
 float Length(const Vec3& v) { return std::sqrt(LengthSquared(v)); }
+float Clamp01(float value) {
+    return std::max(0.0f, std::min(1.0f, value));
+}
+
+// Finds the closest points on two finite capsule centre-line segments.
+// Degenerate segments naturally cover sphere proxies.
+void ClosestPointsOnSegments(
+    const Vec3& p1, const Vec3& q1,
+    const Vec3& p2, const Vec3& q2,
+    Vec3& closest1, Vec3& closest2) {
+    const Vec3 d1 = Sub(q1, p1);
+    const Vec3 d2 = Sub(q2, p2);
+    const Vec3 r = Sub(p1, p2);
+    const float a = Dot(d1, d1);
+    const float e = Dot(d2, d2);
+    const float f = Dot(d2, r);
+    float s = 0.0f;
+    float t = 0.0f;
+
+    if (a <= kEpsilon && e <= kEpsilon) {
+        s = 0.0f;
+        t = 0.0f;
+    } else if (a <= kEpsilon) {
+        s = 0.0f;
+        t = Clamp01(f / e);
+    } else {
+        const float c = Dot(d1, r);
+        if (e <= kEpsilon) {
+            t = 0.0f;
+            s = Clamp01(-c / a);
+        } else {
+            const float b = Dot(d1, d2);
+            const float denominator = a * e - b * b;
+            s = denominator > kEpsilon
+                ? Clamp01((b * f - c * e) / denominator)
+                : 0.0f;
+            t = (b * s + f) / e;
+            if (t < 0.0f) {
+                t = 0.0f;
+                s = Clamp01(-c / a);
+            } else if (t > 1.0f) {
+                t = 1.0f;
+                s = Clamp01((b - c) / a);
+            }
+        }
+    }
+
+    closest1 = Add(p1, Mul(d1, s));
+    closest2 = Add(p2, Mul(d2, t));
+}
 Vec3 ClampMagnitude(const Vec3& v, float maximum) {
     const float lenSq = LengthSquared(v);
     if (lenSq <= maximum * maximum) return v;
@@ -181,6 +231,8 @@ void ActiveRagdollController::SetSettings(const ControllerSettings& settings) {
     settings_.maxSubsteps = std::max<std::uint32_t>(1, std::min<std::uint32_t>(8, settings_.maxSubsteps));
     settings_.groundFriction = std::max(0.0f, std::min(1.0f, settings_.groundFriction));
     settings_.groundRestitution = std::max(0.0f, std::min(1.0f, settings_.groundRestitution));
+    settings_.bodyRestitution = std::max(0.0f, std::min(1.0f, settings_.bodyRestitution));
+    settings_.bodyFriction = std::max(0.0f, std::min(1.0f, settings_.bodyFriction));
 }
 
 const BodyPart& ActiveRagdollController::Part(std::size_t index) const {
@@ -241,6 +293,7 @@ void ActiveRagdollController::FixedStep(StepStats& stats) {
     if (settings_.muscleMotors) ApplyMuscleMotors();
     IntegrateBodies();
     SolveJointAnchors(stats);
+    if (settings_.bodyCollision) SolveBodyContacts(stats);
     if (settings_.groundCollision) SolveGroundContacts(stats);
 }
 
@@ -329,6 +382,129 @@ void ActiveRagdollController::SolveJointAnchors(StepStats& stats) {
                               Mul(correctionVelocity, invParent / invTotal));
         child.velocity = Sub(child.velocity,
                              Mul(correctionVelocity, invChild / invTotal));
+    }
+}
+
+void ActiveRagdollController::SolveBodyContacts(StepStats& stats) {
+    constexpr float kContactSlop = 0.001f;
+    constexpr float kPositionCorrectionPercent = 0.80f;
+    constexpr float kMaxPositionCorrectionPerPass = 0.05f;
+
+    for (std::size_t i = 0; i < kPartCount; ++i) {
+        BodyPart& a = parts_[i];
+        if (!a.enabled) continue;
+
+        for (std::size_t j = i + 1; j < kPartCount; ++j) {
+            BodyPart& b = parts_[j];
+            if (!b.enabled) continue;
+
+            // Connected neighbours are already constrained by their shared
+            // anchor. Colliding them against one another would fight the joint.
+            bool directlyJointed = false;
+            for (const JointDefinition& joint : joints_) {
+                if ((joint.parent == i && joint.child == j) ||
+                    (joint.parent == j && joint.child == i)) {
+                    directlyJointed = true;
+                    break;
+                }
+            }
+            if (directlyJointed) continue;
+            ++stats.bodyPairsTested;
+
+            const float inverseMassA = 1.0f / std::max(0.05f, a.mass);
+            const float inverseMassB = 1.0f / std::max(0.05f, b.mass);
+            const float inverseMassTotal = inverseMassA + inverseMassB;
+            if (inverseMassTotal <= kEpsilon) continue;
+
+            // Two small positional passes reduce residual overlap without
+            // applying a large one-frame teleport to deeply intersecting parts.
+            for (int pass = 0; pass < 2; ++pass) {
+                const Vec3 axisA = Rotate(a.transform.rotation, a.capsuleAxisLocal);
+                const Vec3 axisB = Rotate(b.transform.rotation, b.capsuleAxisLocal);
+                const Vec3 a0 = Sub(a.transform.position, Mul(axisA, a.halfLength));
+                const Vec3 a1 = Add(a.transform.position, Mul(axisA, a.halfLength));
+                const Vec3 b0 = Sub(b.transform.position, Mul(axisB, b.halfLength));
+                const Vec3 b1 = Add(b.transform.position, Mul(axisB, b.halfLength));
+
+                Vec3 pointA{};
+                Vec3 pointB{};
+                ClosestPointsOnSegments(a0, a1, b0, b1, pointA, pointB);
+                Vec3 separation = Sub(pointB, pointA);
+                const float distance = Length(separation);
+                const float combinedRadius = a.radius + b.radius;
+                const float penetration = combinedRadius - distance;
+                if (!std::isfinite(penetration) || penetration <= kContactSlop) {
+                    break;
+                }
+
+                if (pass == 0) ++stats.bodyContacts;
+
+                Vec3 normal{};
+                if (distance > kEpsilon) {
+                    normal = Mul(separation, 1.0f / distance);
+                } else {
+                    // Coincident centre-lines have no unique contact normal.
+                    // Prefer the body-centre direction, then a stable axis.
+                    normal = Sub(b.transform.position, a.transform.position);
+                    const float centreDistance = Length(normal);
+                    if (centreDistance > kEpsilon) {
+                        normal = Mul(normal, 1.0f / centreDistance);
+                    } else {
+                        const std::size_t axisSelector = (i + j) % 3;
+                        normal = axisSelector == 0 ? Vec3{1.0f, 0.0f, 0.0f}
+                               : axisSelector == 1 ? Vec3{0.0f, 1.0f, 0.0f}
+                                                  : Vec3{0.0f, 0.0f, 1.0f};
+                    }
+                }
+
+                const float correction = std::min(
+                    kMaxPositionCorrectionPerPass,
+                    (penetration - kContactSlop) * kPositionCorrectionPercent);
+                const Vec3 correctionVector = Mul(normal, correction);
+                a.transform.position = Sub(
+                    a.transform.position,
+                    Mul(correctionVector, inverseMassA / inverseMassTotal));
+                b.transform.position = Add(
+                    b.transform.position,
+                    Mul(correctionVector, inverseMassB / inverseMassTotal));
+
+                if (pass != 0) continue;
+
+                // A bounded linear contact impulse prevents bodies from
+                // continuing to move into one another. Angular contact torque
+                // is intentionally deferred until rotational inertia is tuned.
+                Vec3 relativeVelocity = Sub(b.velocity, a.velocity);
+                const float normalSpeed = Dot(relativeVelocity, normal);
+                if (normalSpeed >= 0.0f) continue;
+
+                const float normalImpulseMagnitude =
+                    -(1.0f + settings_.bodyRestitution) *
+                    normalSpeed / inverseMassTotal;
+                const Vec3 normalImpulse = Mul(normal, normalImpulseMagnitude);
+                a.velocity = Sub(a.velocity, Mul(normalImpulse, inverseMassA));
+                b.velocity = Add(b.velocity, Mul(normalImpulse, inverseMassB));
+
+                if (settings_.bodyFriction <= 0.0f) continue;
+                relativeVelocity = Sub(b.velocity, a.velocity);
+                const Vec3 tangentVelocity = Sub(
+                    relativeVelocity, Mul(normal, Dot(relativeVelocity, normal)));
+                const float tangentSpeed = Length(tangentVelocity);
+                if (tangentSpeed <= kEpsilon) continue;
+
+                const Vec3 tangent = Mul(tangentVelocity, 1.0f / tangentSpeed);
+                float frictionImpulseMagnitude =
+                    -Dot(relativeVelocity, tangent) / inverseMassTotal;
+                const float maximumFrictionImpulse =
+                    settings_.bodyFriction * normalImpulseMagnitude;
+                frictionImpulseMagnitude = std::max(
+                    -maximumFrictionImpulse,
+                    std::min(maximumFrictionImpulse, frictionImpulseMagnitude));
+                const Vec3 frictionImpulse =
+                    Mul(tangent, frictionImpulseMagnitude);
+                a.velocity = Sub(a.velocity, Mul(frictionImpulse, inverseMassA));
+                b.velocity = Add(b.velocity, Mul(frictionImpulse, inverseMassB));
+            }
+        }
     }
 }
 
