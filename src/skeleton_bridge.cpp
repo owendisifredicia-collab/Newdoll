@@ -392,6 +392,108 @@ bool BuildSkeletonPose(
 
 namespace {
 
+Vec3 RotatePoint(const Quat& rotation, const Vec3& vector) {
+    const Quat q = Normalize(rotation);
+    const Vec3 qv{q.x, q.y, q.z};
+    const Vec3 cross1{
+        qv.y*vector.z - qv.z*vector.y,
+        qv.z*vector.x - qv.x*vector.z,
+        qv.x*vector.y - qv.y*vector.x
+    };
+    const Vec3 cross2{
+        qv.y*cross1.z - qv.z*cross1.y,
+        qv.z*cross1.x - qv.x*cross1.z,
+        qv.x*cross1.y - qv.y*cross1.x
+    };
+    return {
+        vector.x + 2.0f*(q.w*cross1.x + cross2.x),
+        vector.y + 2.0f*(q.w*cross1.y + cross2.y),
+        vector.z + 2.0f*(q.w*cross1.z + cross2.z)
+    };
+}
+
+Vec3 LocalPointToPed(const Vec3& local, const Transform& frame) {
+    const Vec3 rotated = RotatePoint(frame.rotation, local);
+    return {
+        frame.position.x + rotated.x,
+        frame.position.y + rotated.y,
+        frame.position.z + rotated.z
+    };
+}
+
+} // namespace
+
+bool InitializeControllerFromSkeletonPose(
+    ActiveRagdollController& controller,
+    const SkeletonPose& pose,
+    SkeletonControllerBindingDiagnostics* diagnostics) {
+    SkeletonControllerBindingDiagnostics localDiagnostics{};
+    SkeletonControllerBindingDiagnostics& report =
+        diagnostics ? *diagnostics : localDiagnostics;
+    report = {};
+
+    if (!pose.valid) return false;
+
+    // Reset removes any previous motion/state. Preserve the controller's
+    // established physical defaults, replacing only sampled transforms.
+    controller.Reset();
+    for (std::size_t i = 0; i < kPartCount; ++i) {
+        if (!IsValidTransform(pose.parts[i])) return false;
+
+        BodyPart part = controller.Part(i);
+        part.transform = pose.parts[i];
+        part.velocity = {};
+        part.angularVelocity = {};
+        part.enabled = true;
+        if (!controller.SetPart(i, part)) return false;
+        ++report.boundPartCount;
+    }
+
+    const auto& layout = DefaultJointLayout();
+    for (std::size_t i = 0; i < kJointCount; ++i) {
+        const SkeletonJointAnchor& sourceAnchor = pose.jointAnchors[i];
+        if (!sourceAnchor.valid ||
+            !IsFinite(sourceAnchor.position) ||
+            !IsFinite(sourceAnchor.parentLocal) ||
+            !IsFinite(sourceAnchor.childLocal)) {
+            return false;
+        }
+
+        JointDefinition joint = layout[i];
+        joint.parentAnchor = sourceAnchor.parentLocal;
+        joint.childAnchor = sourceAnchor.childLocal;
+        if (!controller.SetJoint(i, joint)) return false;
+        ++report.boundJointCount;
+    }
+
+    // Snapshot this sampled animation pose as the controller's initial
+    // muscle target. This is calibration state, not a finalized bind pose.
+    controller.CaptureTargetPose();
+
+    for (std::size_t i = 0; i < kJointCount; ++i) {
+        const SkeletonJointAnchor& sourceAnchor = pose.jointAnchors[i];
+        const JointDefinition& joint = controller.Joint(i);
+        const Vec3 parentPoint = LocalPointToPed(
+            joint.parentAnchor, controller.Part(joint.parent).transform);
+        const Vec3 childPoint = LocalPointToPed(
+            joint.childAnchor, controller.Part(joint.child).transform);
+
+        const float parentError = Distance(parentPoint, sourceAnchor.position);
+        const float childError = Distance(childPoint, sourceAnchor.position);
+        const float sharedError = Distance(parentPoint, childPoint);
+        report.maxAnchorMismatch = std::max(
+            report.maxAnchorMismatch,
+            std::max(parentError, std::max(childError, sharedError)));
+    }
+
+    return std::isfinite(report.maxAnchorMismatch) &&
+           report.boundPartCount == kPartCount &&
+           report.boundJointCount == kJointCount &&
+           report.maxAnchorMismatch <= 1.0e-3f;
+}
+
+namespace {
+
 Quat Conjugate(const Quat& q) {
     return {-q.x, -q.y, -q.z, q.w};
 }
