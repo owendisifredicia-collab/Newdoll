@@ -149,6 +149,12 @@ int main() {
             frame.position.z + rotated.z
         };
     };
+    auto distanceBetween = [](const Vec3& a, const Vec3& b) {
+        const float x = a.x - b.x;
+        const float y = a.y - b.y;
+        const float z = a.z - b.z;
+        return std::sqrt(x*x + y*y + z*z);
+    };
     const auto& defaultJoints = DefaultJointLayout();
     for (std::size_t i = 0; i < kJointCount; ++i) {
         const SkeletonJointAnchor& anchor = pose.jointAnchors[i];
@@ -156,8 +162,8 @@ int main() {
         const JointDefinition& joint = defaultJoints[i];
         const Vec3 fromParent = toWorldPoint(pose.parts[joint.parent], anchor.parentLocal);
         const Vec3 fromChild = toWorldPoint(pose.parts[joint.child], anchor.childLocal);
-        assert(Distance(fromParent, anchor.position) < 1.0e-4f);
-        assert(Distance(fromChild, anchor.position) < 1.0e-4f);
+        assert(distanceBetween(fromParent, anchor.position) < 1.0e-4f);
+        assert(distanceBetween(fromChild, anchor.position) < 1.0e-4f);
     }
 
     const Vec3 rotatedX = rotateByQuaternion(basisRotation, {1.0f, 0.0f, 0.0f});
