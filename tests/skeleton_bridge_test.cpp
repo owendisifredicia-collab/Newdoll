@@ -44,26 +44,62 @@ int main() {
         malformedTopologyFlags.size(), parentByIndex.data(), parentByIndex.size()));
 
     std::array<Transform, kGtaSaBoneCount> source{};
-    for (std::size_t i = 0; i < source.size(); ++i) {
-        source[i].position = {
-            static_cast<float>(i),
-            static_cast<float>(i * 2),
-            static_cast<float>(i * 3)
-        };
-        source[i].rotation = {};
+    for (Transform& transform : source) {
+        transform.position = {0.0f, 0.0f, 0.0f};
+        transform.rotation = {};
     }
+    auto setSource = [&](std::size_t index, Vec3 position) {
+        source[index].position = position;
+    };
+
+    // Standing test skeleton. Source order is exactly kGtaSaBoneTags.
+    setSource(0,  {0.0f, 0.0f, 0.0f});   // pelvis
+    setSource(1,  {0.0f, 0.0f, 0.0f});   // spine root
+    setSource(2,  {0.0f, 0.0f, 2.0f});   // spine1
+    setSource(3,  {0.0f, 0.0f, 6.0f});   // neck
+    setSource(4,  {0.0f, 0.0f, 7.0f});   // head
+    setSource(5,  {0.0f, -1.0f, 6.0f});  // right clavicle
+    setSource(6,  {2.0f, -1.0f, 6.0f});  // right shoulder
+    setSource(7,  {4.0f, -1.0f, 6.0f});  // right elbow
+    setSource(8,  {6.0f, -1.0f, 6.0f});  // right wrist
+    setSource(9,  {0.0f, 1.0f, 6.0f});   // left clavicle
+    setSource(10, {-2.0f, 1.0f, 6.0f});  // left shoulder
+    setSource(11, {-4.0f, 1.0f, 6.0f});  // left elbow
+    setSource(12, {-6.0f, 1.0f, 6.0f});  // left wrist
+    setSource(13, {-1.0f, 0.0f, -1.0f}); // left hip
+    setSource(14, {-1.0f, 0.0f, -5.0f}); // left knee
+    setSource(15, {-1.0f, 1.0f, -6.0f}); // left ankle
+    setSource(16, {1.0f, 0.0f, -1.0f});  // right hip
+    setSource(17, {1.0f, 0.0f, -5.0f}); // right knee
+    setSource(18, {1.0f, 1.0f, -6.0f}); // right ankle
 
     SkeletonPose pose{};
     assert(BuildSkeletonPose(source, pose));
     assert(pose.valid);
-    assert(pose.parts[0].position.x == 0.0f); // pelvis
-    assert(pose.parts[1].position.x == 13.0f); // left thigh
-    assert(pose.parts[4].position.x == 16.0f); // right thigh
-    assert(pose.parts[7].position.x == 1.0f); // spine
-    assert(pose.parts[9].position.x == 2.5f); // virtual mid-spine
-    assert(pose.parts[10].position.x == 7.0f); // virtual chest midpoint
-    assert(pose.parts[16].position.x == 12.0f); // left hand
-    assert(pose.parts[20].position.x == 8.0f); // right hand
+    assert(pose.parts[0].position.x == 0.0f);
+    assert(std::fabs(pose.parts[1].position.z + 3.0f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[2].position.y - 0.5f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[4].position.z + 3.0f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[7].position.z - 0.75f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[8].position.z - 2.25f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[9].position.z - 3.75f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[10].position.z - 5.25f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[11].position.z - 6.5f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[13].position.x + 1.0f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[14].position.x + 3.0f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[15].position.x + 5.0f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[16].position.x + 6.0f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[17].position.x - 1.0f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[20].position.x - 6.0f) < 1.0e-4f);
+    assert(pose.jointAnchors[0].valid);
+    assert(std::fabs(pose.jointAnchors[0].position.x + 1.0f) < 1.0e-4f);
+    assert(std::fabs(pose.jointAnchors[1].position.z + 5.0f) < 1.0e-4f);
+    assert(std::fabs(pose.jointAnchors[2].position.z + 6.0f) < 1.0e-4f);
+    assert(std::fabs(pose.jointAnchors[7].position.z - 1.5f) < 1.0e-4f);
+    assert(std::fabs(pose.jointAnchors[8].position.z - 3.0f) < 1.0e-4f);
+    assert(std::fabs(pose.jointAnchors[9].position.z - 4.5f) < 1.0e-4f);
+    assert(std::fabs(pose.jointAnchors[10].position.z - 6.0f) < 1.0e-4f);
+    assert(std::fabs(pose.jointAnchors[13].position.x + 2.0f) < 1.0e-4f);
 
     source[0].rotation = {0.0f, 0.0f, 0.0f, 0.0f};
     SkeletonPose rejected{};
@@ -105,6 +141,25 @@ int main() {
             v.z + 2.0f*(q.w*cross1.z + cross2.z)
         };
     };
+    auto toWorldPoint = [&](const Transform& frame, const Vec3& local) {
+        const Vec3 rotated = rotateByQuaternion(frame.rotation, local);
+        return Vec3{
+            frame.position.x + rotated.x,
+            frame.position.y + rotated.y,
+            frame.position.z + rotated.z
+        };
+    };
+    const auto& defaultJoints = DefaultJointLayout();
+    for (std::size_t i = 0; i < kJointCount; ++i) {
+        const SkeletonJointAnchor& anchor = pose.jointAnchors[i];
+        assert(anchor.valid);
+        const JointDefinition& joint = defaultJoints[i];
+        const Vec3 fromParent = toWorldPoint(pose.parts[joint.parent], anchor.parentLocal);
+        const Vec3 fromChild = toWorldPoint(pose.parts[joint.child], anchor.childLocal);
+        assert(Distance(fromParent, anchor.position) < 1.0e-4f);
+        assert(Distance(fromChild, anchor.position) < 1.0e-4f);
+    }
+
     const Vec3 rotatedX = rotateByQuaternion(basisRotation, {1.0f, 0.0f, 0.0f});
     const Vec3 rotatedY = rotateByQuaternion(basisRotation, {0.0f, 1.0f, 0.0f});
     const Vec3 rotatedZ = rotateByQuaternion(basisRotation, {0.0f, 0.0f, 1.0f});
