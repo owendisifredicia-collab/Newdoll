@@ -58,6 +58,30 @@ a procedural four-part fit, not a measured bind pose. Nothing in this stage
 changes the controller's live joint definitions or writes to the game
 skeleton; the anchor map is diagnostic/calibration output only.
 
+## Controller pose binding and calibration
+
+The mapper can now initialize a standalone `ActiveRagdollController` from one
+valid `SkeletonPose`:
+
+- Each of the 21 segment transforms is copied into its matching controller
+  `BodyPart`. The controller's current safe mass and shape defaults are retained.
+- Each of the 20 `SkeletonJointAnchor` records supplies the corresponding
+  `JointDefinition::parentAnchor` and `childAnchor` in the connected parts'
+  local frames.
+- The sampled relative segment rotations are captured as the initial muscle
+  target pose.
+- A consistency pass transforms both local anchors back into ped-local space
+  and measures their mismatch against the shared sampled joint centre. Binding
+  is rejected if any anchor differs by more than 0.001 game units.
+
+The optional `log_controller_binding=1` diagnostic runs this conversion on a
+temporary controller every third successful player sample and reports the
+bound part/joint counts plus the maximum anchor mismatch. It does not call
+`ActiveRagdollController::Step()`, keep a live controller between samples,
+change ped state, or write matrices to GTA. The captured target is only a
+snapshot of whichever animation pose was sampled; it is not a finalized
+neutral bind pose and should not yet be used as the ragdoll activation pose.
+
 ## Sampling and coordinate space
 
 The Android-only probe finds a skin HAnim hierarchy on the ped's RenderWare
