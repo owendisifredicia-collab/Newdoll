@@ -62,6 +62,13 @@ bool QuaternionFromBasis(
     const Vec3& at,
     Quat& rotation);
 
+// Build R_reference^T * R_target. Each axis array is ordered right,
+// forward, world-up; the output is row-major in the reference basis.
+bool RelativeBasis(
+    const std::array<Vec3, 3>& referenceAxes,
+    const std::array<Vec3, 3>& targetAxes,
+    std::array<float, 9>& relativeBasis);
+
 // Convert a world-space bone transform into the local space of its parent.
 // Both transforms must contain finite positions and normalized rotations.
 bool WorldToLocalTransform(
@@ -90,6 +97,15 @@ enum class SkeletonProbeFailure : std::uint8_t {
     SkeletonBridgeRejected
 };
 
+struct SkeletonBoneOrientationDiagnostics {
+    std::int32_t boneTag = -1;
+    std::int32_t parentBoneTag = -1;
+    bool hasRootRelativeBasis = false;
+    bool hasParentRelativeBasis = false;
+    std::array<float, 9> rootRelativeBasis{};
+    std::array<float, 9> parentRelativeBasis{};
+};
+
 struct SkeletonProbeDiagnostics {
     SkeletonProbeFailure failure = SkeletonProbeFailure::None;
     std::int32_t failedBoneTag = -1;
@@ -102,12 +118,15 @@ struct SkeletonProbeDiagnostics {
     // Row-major relative matrix: rows are ped right/forward/up; columns are
     // pelvis right/forward/up. Identity means both bases coincide.
     std::array<float, 9> pelvisRelativeBasis{};
+    bool hasBoneOrientationDiagnostics = false;
+    std::array<SkeletonBoneOrientationDiagnostics, kGtaSaBoneCount> boneOrientations{};
     std::size_t validBoneCount = 0;
     Vec3 failedMatrixPosition{};
     Vec3 pedWorldPosition{};
 };
 
 const char* SkeletonProbeFailureName(SkeletonProbeFailure failure);
+const char* GtaSaBoneName(std::int32_t boneTag);
 
 // Read-only sampler. It does not update animation or write RenderWare matrices.
 // Diagnostics report the first failure while still checking all 19 source tags.
