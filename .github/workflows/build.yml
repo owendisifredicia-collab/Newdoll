@@ -1,0 +1,68 @@
+name: Newdoll AML ARM64
+
+on:
+  push:
+    branches:
+      - main
+      - "port/**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build controller tests
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic \
+            src/active_ragdoll.cpp tests/core_test.cpp \
+            -o newdoll-core-test
+
+      - name: Run controller tests
+        run: ./newdoll-core-test
+
+  android-arm64:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Android NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r25c
+
+      - name: Fetch AML mod headers
+        run: |
+          curl -L --fail --retry 3 \
+            https://github.com/AndroidModLoader/AndroidModLoader/archive/refs/heads/main.zip \
+            -o aml-template.zip
+          unzip -q aml-template.zip
+          cp -R AndroidModLoader-main/template_of_mod/mod ./mod
+
+      - name: Build ARM64 plugin
+        run: |
+          ndk-build NDK_PROJECT_PATH=. \
+            APP_BUILD_SCRIPT=./Android.mk \
+            NDK_APPLICATION_MK=./Application.mk \
+            NDK_DEBUG=0 -j2
+
+      - name: Verify library
+        run: |
+          test -s libs/arm64-v8a/libNewdoll.so
+          file libs/arm64-v8a/libNewdoll.so
+
+      - name: Upload ARM64 library
+        uses: actions/upload-artifact@v4
+        with:
+          name: Newdoll-AML-ARM64
+          path: libs/arm64-v8a/libNewdoll.so
+          if-no-files-found: error
