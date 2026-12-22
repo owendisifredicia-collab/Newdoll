@@ -261,6 +261,7 @@ bool CaptureGtaSaSkeletonPose(
     }
 
     std::array<Transform, kGtaSaBoneCount> source{};
+    std::array<Transform, kGtaSaBoneCount> boneWorldTransforms{};
     std::array<RwInt32, kGtaSaBoneCount> boneMatrixIndices{};
     boneMatrixIndices.fill(-1);
     for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
@@ -294,6 +295,7 @@ bool CaptureGtaSaSkeletonPose(
         }
 
         boneMatrixIndices[i] = index;
+        boneWorldTransforms[i] = sampledTransform;
 
         // Preserve the original pelvis-only line for easy comparison with old
         // logs; the same tested basis helper now powers all per-bone matrices.
@@ -353,6 +355,12 @@ bool CaptureGtaSaSkeletonPose(
             }
             bone.hasRootRelativeBasis = true;
 
+            // source[i] has already been converted from HAnim world space into
+            // ped-local space. Keep its complete transform for root calibration.
+            bone.hasPedLocalTransform = true;
+            bone.pedLocalPosition = source[i].position;
+            bone.pedLocalRotation = source[i].rotation;
+
             // The node stack map includes every HAnim node, not only the 19
             // controller tags. Record the direct parent node ID, then walk
             // through any intermediate nodes to find the nearest sampled bone.
@@ -382,6 +390,28 @@ bool CaptureGtaSaSkeletonPose(
                             boneAxes,
                             bone.parentRelativeBasis
                         );
+
+                        // Derive the complete child transform against its nearest
+                        // sampled ancestor using both original world-space matrices.
+                        // This captures the actual joint offset before ped-root removal.
+                        Transform parentLocal{};
+                        if (WorldToLocalTransform(
+                                boneWorldTransforms[i],
+                                boneWorldTransforms[candidate],
+                                parentLocal)) {
+                            const Vec3& offset = parentLocal.position;
+                            const float lengthSquared =
+                                offset.x * offset.x +
+                                offset.y * offset.y +
+                                offset.z * offset.z;
+                            const float segmentLength = std::sqrt(lengthSquared);
+                            if (std::isfinite(segmentLength)) {
+                                bone.hasParentLocalTransform = true;
+                                bone.parentLocalPosition = offset;
+                                bone.parentLocalRotation = parentLocal.rotation;
+                                bone.parentSegmentLength = segmentLength;
+                            }
+                        }
                         break;
                     }
                 }
