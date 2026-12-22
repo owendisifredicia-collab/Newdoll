@@ -19,6 +19,30 @@ int main() {
     assert(std::string(GtaSaBoneName(BONE_L_FORE_ARM)) == "LeftForearm");
     assert(std::string(GtaSaBoneName(-1)) == "Unknown");
 
+    // HAnim stores a flattened traversal plus PUSH/POP flags. Reconstruct
+    // a small pelvis -> spine with two sibling children -> next root-child tree.
+    const std::array<std::int32_t, 5> topologyIndices = {{0, 1, 2, 3, 4}};
+    const std::array<std::int32_t, 5> topologyFlags = {{
+        0,
+        HANIM_PUSH_PARENT_MATRIX,
+        HANIM_PUSH_PARENT_MATRIX | HANIM_POP_PARENT_MATRIX,
+        HANIM_POP_PARENT_MATRIX,
+        HANIM_POP_PARENT_MATRIX
+    }};
+    std::array<std::int32_t, 5> parentByIndex{};
+    assert(BuildHAnimParentMap(
+        topologyIndices.data(), topologyFlags.data(),
+        topologyIndices.size(), parentByIndex.data(), parentByIndex.size()));
+    const std::array<std::int32_t, 5> expectedParents = {{-1, 0, 1, 1, 0}};
+    assert(parentByIndex == expectedParents);
+
+    const std::array<std::int32_t, 5> malformedTopologyFlags = {{
+        0, 0, 0, HANIM_POP_PARENT_MATRIX, HANIM_POP_PARENT_MATRIX
+    }};
+    assert(!BuildHAnimParentMap(
+        topologyIndices.data(), malformedTopologyFlags.data(),
+        malformedTopologyFlags.size(), parentByIndex.data(), parentByIndex.size()));
+
     std::array<Transform, kGtaSaBoneCount> source{};
     for (std::size_t i = 0; i < source.size(); ++i) {
         source[i].position = {
