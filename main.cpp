@@ -97,12 +97,21 @@ ON_MOD_LOAD()
             newdoll::SkeletonProbeDiagnostics diagnostics{};
             if (!newdoll::CaptureGtaSaSkeletonPose(ped, pose, &diagnostics)) {
                 LogBoth(
-                    "HAnim probe FAILED: %s | valid bones %u/%u | failed tag %d | node index %d",
+                    "HAnim probe FAILED: %s | valid bones %u/%u | tag %d | index %d | nodeID %d | hierarchy flags 0x%X nodes %d | matrix pos %.2f %.2f %.2f | ped pos %.2f %.2f %.2f",
                     newdoll::SkeletonProbeFailureName(diagnostics.failure),
                     static_cast<unsigned>(diagnostics.validBoneCount),
                     static_cast<unsigned>(newdoll::kGtaSaBoneCount),
                     diagnostics.failedBoneTag,
-                    diagnostics.nodeIndex
+                    diagnostics.nodeIndex,
+                    diagnostics.resolvedNodeTag,
+                    static_cast<unsigned>(diagnostics.hierarchyFlags),
+                    diagnostics.hierarchyNodeCount,
+                    diagnostics.failedMatrixPosition.x,
+                    diagnostics.failedMatrixPosition.y,
+                    diagnostics.failedMatrixPosition.z,
+                    diagnostics.pedWorldPosition.x,
+                    diagnostics.pedWorldPosition.y,
+                    diagnostics.pedWorldPosition.z
                 );
                 return;
             }
