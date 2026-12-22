@@ -380,8 +380,10 @@ bool CaptureGtaSaSkeletonPose(
 
                 const std::int32_t ancestorTag =
                     nodeTagByMatrixIndex[static_cast<std::size_t>(ancestorIndex)];
+                bool foundSampledParent = false;
                 for (std::size_t candidate = 0; candidate < kGtaSaBoneCount; ++candidate) {
                     if (candidate != i && kGtaSaBoneTags[candidate] == ancestorTag) {
+                        foundSampledParent = true;
                         bone.parentBoneTag = ancestorTag;
                         const auto parentAxes =
                             MatrixAxes(matrices[static_cast<std::size_t>(ancestorIndex)]);
@@ -415,7 +417,7 @@ bool CaptureGtaSaSkeletonPose(
                         break;
                     }
                 }
-                if (bone.hasParentRelativeBasis) break;
+                if (foundSampledParent) break;
                 ancestorIndex = parentByMatrixIndex[static_cast<std::size_t>(ancestorIndex)];
             }
         }
