@@ -1,0 +1,61 @@
+#pragma once
+
+#include "active_ragdoll.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+struct CPed;
+
+namespace newdoll {
+
+constexpr std::size_t kGtaSaBoneCount = 19;
+
+// GTA SA HAnim bone tags (eBoneTag), not PedNode array indices.
+enum GtaSaBoneTag : std::int32_t {
+    BONE_PELVIS = 1,
+    BONE_SPINE = 2,
+    BONE_SPINE1 = 3,
+    BONE_NECK = 4,
+    BONE_HEAD = 5,
+    BONE_R_CLAVICLE = 21,
+    BONE_R_UPPER_ARM = 22,
+    BONE_R_FORE_ARM = 23,
+    BONE_R_HAND = 24,
+    BONE_L_CLAVICLE = 31,
+    BONE_L_UPPER_ARM = 32,
+    BONE_L_FORE_ARM = 33,
+    BONE_L_HAND = 34,
+    BONE_L_THIGH = 41,
+    BONE_L_CALF = 42,
+    BONE_L_FOOT = 43,
+    BONE_R_THIGH = 51,
+    BONE_R_CALF = 52,
+    BONE_R_FOOT = 53
+};
+
+constexpr std::array<std::int32_t, kGtaSaBoneCount> kGtaSaBoneTags = {
+    BONE_PELVIS, BONE_SPINE, BONE_SPINE1, BONE_NECK, BONE_HEAD,
+    BONE_R_CLAVICLE, BONE_R_UPPER_ARM, BONE_R_FORE_ARM, BONE_R_HAND,
+    BONE_L_CLAVICLE, BONE_L_UPPER_ARM, BONE_L_FORE_ARM, BONE_L_HAND,
+    BONE_L_THIGH, BONE_L_CALF, BONE_L_FOOT,
+    BONE_R_THIGH, BONE_R_CALF, BONE_R_FOOT
+};
+
+struct SkeletonPose {
+    std::array<Transform, kPartCount> parts{};
+    bool valid = false;
+};
+
+// Input order is exactly kGtaSaBoneTags. Source transforms are local to the
+// ped's RenderWare object; this function does not apply the ped world matrix.
+bool BuildSkeletonPose(
+    const std::array<Transform, kGtaSaBoneCount>& source,
+    SkeletonPose& output);
+
+// Read-only sampler. It does not update animation or write RenderWare matrices.
+// This function is compiled only for the Android AML target.
+bool CaptureGtaSaSkeletonPose(CPed* ped, SkeletonPose& output);
+
+} // namespace newdoll
