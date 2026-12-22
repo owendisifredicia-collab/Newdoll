@@ -18,6 +18,7 @@ MYMODCFG(net.owendisifredicia.newdoll, Newdoll, 0.1, Owen)
 namespace {
 FILE* gLogFile = nullptr;
 bool gLogBoneOrientations = true;
+bool gLogJointAnchors = true;
 
 void OpenFileLog()
 {
@@ -71,6 +72,8 @@ ON_MOD_LOAD()
         cfg->GetBool("probe_player_skeleton", false, "Diagnostics");
     gLogBoneOrientations =
         cfg->GetBool("log_bone_orientations", true, "Diagnostics");
+    gLogJointAnchors =
+        cfg->GetBool("log_joint_anchors", true, "Diagnostics");
     cfg->Save();
 
     if (!enabled) {
@@ -194,6 +197,30 @@ ON_MOD_LOAD()
                 }
             } else if (gLogBoneOrientations && !diagnostics.hasBoneOrientationDiagnostics) {
                 LogBoth("HAnim per-bone relative orientation unavailable (hierarchy is not world-space or basis validation failed).");
+            }
+
+            static unsigned int jointAnchorSampleCount = 0;
+            const bool logThisJointSample =
+                gLogJointAnchors && ((jointAnchorSampleCount++ % 3u) == 0u);
+            if (logThisJointSample) {
+                const auto& layout = newdoll::DefaultJointLayout();
+                for (std::size_t i = 0; i < newdoll::kJointCount; ++i) {
+                    const auto& anchor = pose.jointAnchors[i];
+                    if (!anchor.valid) continue;
+                    const auto& joint = layout[i];
+                    const auto& position = anchor.position;
+                    const auto& parent = anchor.parentLocal;
+                    const auto& child = anchor.childLocal;
+                    LogBoth(
+                        "JointAnchor %02u %s->%s center[% .3f % .3f % .3f] parentLocal[% .3f % .3f % .3f] childLocal[% .3f % .3f % .3f]",
+                        static_cast<unsigned>(i),
+                        newdoll::PartName(joint.parent),
+                        newdoll::PartName(joint.child),
+                        position.x, position.y, position.z,
+                        parent.x, parent.y, parent.z,
+                        child.x, child.y, child.z
+                    );
+                }
             }
 
             const auto& pelvis = pose.parts[0].position;
