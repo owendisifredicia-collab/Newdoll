@@ -44,6 +44,12 @@ RwV3d Cross(const RwV3d& a, const RwV3d& b) {
     };
 }
 
+float NormalizedBasisDot(const RwV3d& a, const RwV3d& b) {
+    const float denominatorSquared = Dot(a, a) * Dot(b, b);
+    if (!IsFinite(denominatorSquared) || denominatorSquared <= 1.0e-8f) return 0.0f;
+    return Dot(a, b) / std::sqrt(denominatorSquared);
+}
+
 // RenderWare stores orthogonal basis vectors as right/up/at. They are treated
 // as the columns of the rotation matrix here; validate this convention in-game
 // before any skeleton write-back is implemented.
@@ -86,73 +92,17 @@ bool MatrixToTransform(
         return false;
     }
 
-    // Matrix columns: right, up, at.
-    const float m00 = right.x, m01 = up.x,   m02 = at.x;
-    const float m10 = right.y, m11 = up.y,   m12 = at.y;
-    const float m20 = right.z, m21 = up.z,   m22 = at.z;
-    Quat q{};
-    const float trace = m00 + m11 + m22;
-
-    if (trace > 0.0f) {
-        const float s = std::sqrt(trace + 1.0f) * 2.0f;
-        if (!IsFinite(s) || s <= 1.0e-6f) {
-            failure = SkeletonProbeFailure::QuaternionConversion;
-            return false;
-        }
-        q.w = 0.25f * s;
-        q.x = (m21 - m12) / s;
-        q.y = (m02 - m20) / s;
-        q.z = (m10 - m01) / s;
-    } else if (m00 > m11 && m00 > m22) {
-        const float s = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f;
-        if (!IsFinite(s) || s <= 1.0e-6f) {
-            failure = SkeletonProbeFailure::QuaternionConversion;
-            return false;
-        }
-        q.w = (m21 - m12) / s;
-        q.x = 0.25f * s;
-        q.y = (m01 + m10) / s;
-        q.z = (m02 + m20) / s;
-    } else if (m11 > m22) {
-        const float s = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f;
-        if (!IsFinite(s) || s <= 1.0e-6f) {
-            failure = SkeletonProbeFailure::QuaternionConversion;
-            return false;
-        }
-        q.w = (m02 - m20) / s;
-        q.x = (m01 + m10) / s;
-        q.y = 0.25f * s;
-        q.z = (m12 + m21) / s;
-    } else {
-        const float s = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f;
-        if (!IsFinite(s) || s <= 1.0e-6f) {
-            failure = SkeletonProbeFailure::QuaternionConversion;
-            return false;
-        }
-        q.w = (m10 - m01) / s;
-        q.x = (m02 + m20) / s;
-        q.y = (m12 + m21) / s;
-        q.z = 0.25f * s;
-    }
-
-    const float rawNorm = std::sqrt(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w);
-    if (!IsFinite(rawNorm) || rawNorm <= 1.0e-6f) {
-        failure = SkeletonProbeFailure::InvalidQuaternion;
+    const Vec3 rightAxis{right.x, right.y, right.z};
+    const Vec3 forwardAxis{up.x, up.y, up.z};
+    const Vec3 worldUpAxis{at.x, at.y, at.z};
+    Quat rotation{};
+    if (!QuaternionFromBasis(rightAxis, forwardAxis, worldUpAxis, rotation)) {
+        failure = SkeletonProbeFailure::QuaternionConversion;
         return false;
     }
 
-    const float invNorm = 1.0f / rawNorm;
     out.position = {pos.x, pos.y, pos.z};
-    out.rotation = {q.x*invNorm, q.y*invNorm, q.z*invNorm, q.w*invNorm};
-
-    const float qNorm = out.rotation.x*out.rotation.x +
-                        out.rotation.y*out.rotation.y +
-                        out.rotation.z*out.rotation.z +
-                        out.rotation.w*out.rotation.w;
-    if (!IsFinite(qNorm) || qNorm < 0.90f || qNorm > 1.10f) {
-        failure = SkeletonProbeFailure::InvalidQuaternion;
-        return false;
-    }
+    out.rotation = rotation;
     return true;
 }
 
@@ -249,6 +199,7 @@ bool CaptureGtaSaSkeletonPose(
     const bool hierarchyIsWorldSpace =
         (report.hierarchyFlags & kLocalSpaceMatrices) == 0u;
     Transform pedWorldTransform{};
+    RwMatrix pedRwMatrix{};
     if (hierarchyIsWorldSpace) {
         const CMatrix* pedMatrix = ped->GetMatrix();
         if (!pedMatrix) {
@@ -256,7 +207,6 @@ bool CaptureGtaSaSkeletonPose(
             return false;
         }
 
-        RwMatrix pedRwMatrix{};
         pedRwMatrix.right = {pedMatrix->right.x, pedMatrix->right.y, pedMatrix->right.z};
         pedRwMatrix.up = {pedMatrix->up.x, pedMatrix->up.y, pedMatrix->up.z};
         pedRwMatrix.at = {pedMatrix->at.x, pedMatrix->at.y, pedMatrix->at.z};
@@ -299,6 +249,20 @@ bool CaptureGtaSaSkeletonPose(
                 }
             }
             continue;
+        }
+
+        // Compare the world-space pelvis axes against the ped CMatrix axes before
+        // converting to local space. RenderWare/CMatrix basis columns are
+        // right (+X), up/forward (+Y), and at/world-up (+Z).
+        if (hierarchyIsWorldSpace && i == 0) {
+            const RwMatrix& pelvisMatrix = matrices[index];
+            report.hasPelvisBasisAlignment = true;
+            report.pelvisRightAlignment =
+                NormalizedBasisDot(pelvisMatrix.right, pedRwMatrix.right);
+            report.pelvisForwardAlignment =
+                NormalizedBasisDot(pelvisMatrix.up, pedRwMatrix.up);
+            report.pelvisUpAlignment =
+                NormalizedBasisDot(pelvisMatrix.at, pedRwMatrix.at);
         }
 
         if (hierarchyIsWorldSpace) {
