@@ -54,6 +54,78 @@ Transform Midpoint(const Transform& a, const Transform& b) {
 
 } // namespace
 
+bool QuaternionFromBasis(
+    const Vec3& right,
+    const Vec3& up,
+    const Vec3& at,
+    Quat& rotation) {
+    rotation = {};
+    if (!IsFinite(right) || !IsFinite(up) || !IsFinite(at)) return false;
+
+    // These vectors are the transformed local +X/+Y/+Z axes respectively.
+    const float rightLen = right.x*right.x + right.y*right.y + right.z*right.z;
+    const float upLen = up.x*up.x + up.y*up.y + up.z*up.z;
+    const float atLen = at.x*at.x + at.y*at.y + at.z*at.z;
+    if (rightLen < 0.70f || rightLen > 1.30f ||
+        upLen < 0.70f || upLen > 1.30f ||
+        atLen < 0.70f || atLen > 1.30f) return false;
+
+    const float dotRU = right.x*up.x + right.y*up.y + right.z*up.z;
+    const float dotRA = right.x*at.x + right.y*at.y + right.z*at.z;
+    const float dotUA = up.x*at.x + up.y*at.y + up.z*at.z;
+    if (std::fabs(dotRU) > 0.25f ||
+        std::fabs(dotRA) > 0.25f ||
+        std::fabs(dotUA) > 0.25f) return false;
+
+    const float crossX = right.y*up.z - right.z*up.y;
+    const float crossY = right.z*up.x - right.x*up.z;
+    const float crossZ = right.x*up.y - right.y*up.x;
+    if (crossX*at.x + crossY*at.y + crossZ*at.z < 0.50f) return false;
+
+    // Matrix columns: right, up, at.
+    const float m00 = right.x, m01 = up.x,   m02 = at.x;
+    const float m10 = right.y, m11 = up.y,   m12 = at.y;
+    const float m20 = right.z, m21 = up.z,   m22 = at.z;
+    Quat q{};
+    const float trace = m00 + m11 + m22;
+
+    if (trace > 0.0f) {
+        const float s = std::sqrt(trace + 1.0f) * 2.0f;
+        if (!std::isfinite(s) || s <= 1.0e-6f) return false;
+        q.w = 0.25f * s;
+        q.x = (m21 - m12) / s;
+        q.y = (m02 - m20) / s;
+        q.z = (m10 - m01) / s;
+    } else if (m00 > m11 && m00 > m22) {
+        const float s = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f;
+        if (!std::isfinite(s) || s <= 1.0e-6f) return false;
+        q.w = (m21 - m12) / s;
+        q.x = 0.25f * s;
+        q.y = (m01 + m10) / s;
+        q.z = (m02 + m20) / s;
+    } else if (m11 > m22) {
+        const float s = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f;
+        if (!std::isfinite(s) || s <= 1.0e-6f) return false;
+        q.w = (m02 - m20) / s;
+        q.x = (m01 + m10) / s;
+        q.y = 0.25f * s;
+        q.z = (m12 + m21) / s;
+    } else {
+        const float s = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f;
+        if (!std::isfinite(s) || s <= 1.0e-6f) return false;
+        q.w = (m10 - m01) / s;
+        q.x = (m02 + m20) / s;
+        q.y = (m12 + m21) / s;
+        q.z = 0.25f * s;
+    }
+
+    const float norm = std::sqrt(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w);
+    if (!std::isfinite(norm) || norm <= 1.0e-6f) return false;
+    const float inverseNorm = 1.0f / norm;
+    rotation = {q.x*inverseNorm, q.y*inverseNorm, q.z*inverseNorm, q.w*inverseNorm};
+    return IsFinite(rotation);
+}
+
 bool BuildSkeletonPose(
     const std::array<Transform, kGtaSaBoneCount>& source,
     SkeletonPose& output) {
