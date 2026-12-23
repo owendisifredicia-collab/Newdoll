@@ -183,7 +183,7 @@ int main() {
     trackedBody.transform.position = {0.0f, 0.0f, 1.0f};
     assert(positionMotor.SetPart(0, trackedBody));
     assert(positionMotor.SetPartTargetPosition(
-        0, {0.5f, 0.0f, 1.0f}, kFixedStep));
+        0, {0.5f, 0.0f, 1.0f}, 0.0f));
     StepStats positionStats{};
     for (int i = 0; i < 60; ++i) {
         assert(positionMotor.Step(kFixedStep, &positionStats));
