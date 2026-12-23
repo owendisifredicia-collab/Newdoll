@@ -9,7 +9,7 @@
 int main() {
     using namespace newdoll;
 
-    assert(kGtaSaBoneCount == 20);
+    assert(kGtaSaBoneCount == 24);
     assert(kPartCount == 21);
     assert(kGtaSaBoneTags[0] == BONE_PELVIS1);
     assert(kGtaSaBoneTags[1] == BONE_PELVIS);
@@ -17,9 +17,12 @@ int main() {
     assert(kGtaSaBoneTags[4] == BONE_NECK);
     assert(kGtaSaBoneTags[5] == BONE_HEAD);
     assert(kGtaSaBoneTags[6] == BONE_RIGHTUPPERTORSO);
-    assert(kGtaSaBoneTags[10] == BONE_LEFTUPPERTORSO);
-    assert(kGtaSaBoneTags[14] == BONE_LEFTHIP);
-    assert(kGtaSaBoneTags[19] == BONE_RIGHTANKLE);
+    assert(kGtaSaBoneTags[10] == BONE_RIGHTHAND);
+    assert(kGtaSaBoneTags[11] == BONE_LEFTUPPERTORSO);
+    assert(kGtaSaBoneTags[15] == BONE_LEFTHAND);
+    assert(kGtaSaBoneTags[16] == BONE_LEFTHIP);
+    assert(kGtaSaBoneTags[19] == BONE_LEFTFOOT);
+    assert(kGtaSaBoneTags[23] == BONE_RIGHTFOOT);
     assert(std::string(GtaSaBoneName(BONE_PELVIS)) == "Pelvis");
     assert(std::string(GtaSaBoneName(BONE_LEFTELBOW)) == "LeftElbow");
     assert(std::string(GtaSaBoneName(-1)) == "Unknown");
@@ -57,32 +60,35 @@ int main() {
         source[index].position = position;
     };
 
-    // Standing skeleton in the exact 20-tag sample order:
-    // pelvis1, pelvis, spine1, upper torso, neck, head, limbs.
-    setSource(0,  {0.0f, 0.0f, 0.0f});    // pelvis1
-    setSource(1,  {0.0f, 0.0f, 0.0f});    // pelvis
-    setSource(2,  {0.0f, 0.0f, 2.0f});    // spine1
-    setSource(3,  {0.0f, 0.0f, 6.0f});    // upper torso
-    setSource(4,  {0.0f, 0.0f, 7.0f});    // neck
-    setSource(5,  {0.0f, 0.0f, 8.0f});    // head
-    setSource(6,  {0.0f, -1.0f, 6.0f});   // right upper torso
-    setSource(7,  {2.0f, -1.0f, 6.0f});   // right shoulder
-    setSource(8,  {4.0f, -1.0f, 6.0f});   // right elbow
-    setSource(9,  {6.0f, -1.0f, 6.0f});   // right wrist
-    setSource(10, {0.0f, 1.0f, 6.0f});   // left upper torso
-    setSource(11, {-2.0f, 1.0f, 6.0f});  // left shoulder
-    setSource(12, {-4.0f, 1.0f, 6.0f});  // left elbow
-    setSource(13, {-6.0f, 1.0f, 6.0f});  // left wrist
-    setSource(14, {-1.0f, 0.0f, -1.0f}); // left hip
-    setSource(15, {-1.0f, 0.0f, -5.0f}); // left knee
-    setSource(16, {-1.0f, 1.0f, -6.0f}); // left ankle
-    setSource(17, {1.0f, 0.0f, -1.0f});  // right hip
-    setSource(18, {1.0f, 0.0f, -5.0f});  // right knee
-    setSource(19, {1.0f, 1.0f, -6.0f});  // right ankle
+    // Standing skeleton in the exact 24-tag sample order.
+    setSource(0,  {0.0f, 0.0f, 0.0f});     // pelvis1
+    setSource(1,  {0.0f, 0.0f, 0.0f});     // pelvis
+    setSource(2,  {0.0f, 0.0f, 2.0f});     // spine1
+    setSource(3,  {0.0f, 0.0f, 6.0f});     // upper torso
+    setSource(4,  {0.0f, 0.0f, 7.0f});     // neck
+    setSource(5,  {0.0f, 0.0f, 8.0f});     // head
+    setSource(6,  {0.0f, -1.0f, 6.0f});    // right upper torso
+    setSource(7,  {2.0f, -1.0f, 6.0f});    // right shoulder
+    setSource(8,  {4.0f, -1.0f, 6.0f});    // right elbow
+    setSource(9,  {5.0f, -1.0f, 6.0f});    // right wrist
+    setSource(10, {6.0f, -1.0f, 6.0f});    // right hand
+    setSource(11, {0.0f, 1.0f, 6.0f});    // left upper torso
+    setSource(12, {-2.0f, 1.0f, 6.0f});   // left shoulder
+    setSource(13, {-4.0f, 1.0f, 6.0f});   // left elbow
+    setSource(14, {-5.0f, 1.0f, 6.0f});   // left wrist
+    setSource(15, {-6.0f, 1.0f, 6.0f});   // left hand
+    setSource(16, {-1.0f, 0.0f, -1.0f});  // left hip
+    setSource(17, {-1.0f, 0.0f, -5.0f});  // left knee
+    setSource(18, {-1.0f, 1.0f, -6.0f});  // left ankle
+    setSource(19, {-1.0f, 1.2f, -6.1f});  // left foot
+    setSource(20, {1.0f, 0.0f, -1.0f});   // right hip
+    setSource(21, {1.0f, 0.0f, -5.0f});   // right knee
+    setSource(22, {1.0f, 1.0f, -6.0f});   // right ankle
+    setSource(23, {1.0f, 1.2f, -6.1f});   // right foot
 
     source[4].rotation = {0.0f, 0.1305262f, 0.0f, 0.9914449f};
     source[7].rotation = {0.0f, 0.0f, 0.2588190f, 0.9659258f};
-    source[15].rotation = {0.1305262f, 0.0f, 0.0f, 0.9914449f};
+    source[17].rotation = {0.1305262f, 0.0f, 0.0f, 0.9914449f};
 
     SkeletonPose pose{};
     assert(BuildSkeletonPose(source, pose));
@@ -135,10 +141,10 @@ int main() {
     // hand children that are not direct physics proxies. They must follow
     // their moved parents using their captured local transforms.
     SkeletonPose hierarchyPose = calibrationPose;
-    hierarchyPose.hanimNodeCount = 22;
+    hierarchyPose.hanimNodeCount = 26;
     const std::array<std::int32_t, kGtaSaBoneCount> mappedParents = {{
-        -1, 0, 1, 2, 3, 4, 3, 6, 7, 8,
-         3,10,11,12, 0,14,15, 0,17,18
+        -1, 0, 1, 2, 3, 4, 3, 6, 7, 8, 9, 3,
+        11, 12, 13, 14, 0, 16, 17, 18, 0, 20, 21, 22
     }};
     for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
         hierarchyPose.hanimNodeTags[i] = kGtaSaBoneTags[i];
@@ -152,14 +158,14 @@ int main() {
                 hierarchyPose.hanimLocalTransforms[i]));
         }
     }
-    hierarchyPose.hanimNodeTags[20] = 700;
-    hierarchyPose.hanimNodeTags[21] = 701;
-    hierarchyPose.hanimParentIndices[20] = 5;
-    hierarchyPose.hanimParentIndices[21] = 9;
-    hierarchyPose.hanimLocalTransforms[20].position = {1.0f, 0.0f, 0.0f};
-    hierarchyPose.hanimLocalTransforms[20].rotation = {};
-    hierarchyPose.hanimLocalTransforms[21].position = {0.0f, 1.0f, 0.0f};
-    hierarchyPose.hanimLocalTransforms[21].rotation = {};
+    hierarchyPose.hanimNodeTags[24] = 700;
+    hierarchyPose.hanimNodeTags[25] = 701;
+    hierarchyPose.hanimParentIndices[24] = 5;
+    hierarchyPose.hanimParentIndices[25] = 10;
+    hierarchyPose.hanimLocalTransforms[24].position = {1.0f, 0.0f, 0.0f};
+    hierarchyPose.hanimLocalTransforms[24].rotation = {};
+    hierarchyPose.hanimLocalTransforms[25].position = {0.0f, 1.0f, 0.0f};
+    hierarchyPose.hanimLocalTransforms[25].rotation = {};
 
     auto movedBoneTargets = calibrationPose.sourceBones;
     const float sin45 = std::sin(45.0f * 3.1415926535f / 180.0f);
@@ -182,9 +188,9 @@ int main() {
     assert(std::fabs(
         propagatedPose[20].position.y - (movedBoneTargets[5].position.y + 1.0f)) < 1.0e-4f);
     assert(std::fabs(
-        propagatedPose[21].position.x - calibrationPose.sourceBones[9].position.x) < 1.0e-4f);
+        propagatedPose[25].position.x - calibrationPose.sourceBones[10].position.x) < 1.0e-4f);
     assert(std::fabs(
-        propagatedPose[21].position.y - (calibrationPose.sourceBones[9].position.y + 1.0f)) < 1.0e-4f);
+        propagatedPose[25].position.y - (calibrationPose.sourceBones[10].position.y + 1.0f)) < 1.0e-4f);
 
     // Refresh animated muscle targets without replacing the persistent
     // controller's body transforms, velocities, or calibrated joint anchors.
@@ -260,15 +266,15 @@ int main() {
     assert(std::fabs(pose.parts[1].position.z + 3.0f) < 1.0e-4f);
     assert(std::fabs(pose.parts[2].position.y - 0.5f) < 1.0e-4f);
     assert(std::fabs(pose.parts[4].position.z + 3.0f) < 1.0e-4f);
-    assert(std::fabs(pose.parts[7].position.z - 0.75f) < 1.0e-4f);
-    assert(std::fabs(pose.parts[8].position.z - 2.25f) < 1.0e-4f);
-    assert(std::fabs(pose.parts[9].position.z - 3.75f) < 1.0e-4f);
-    assert(std::fabs(pose.parts[10].position.z - 5.25f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[7].position.z - 1.0f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[8].position.z - 2.6666667f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[9].position.z - 4.0f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[10].position.z - 5.3333333f) < 1.0e-4f);
     assert(std::fabs(pose.parts[11].position.z - 7.5f) < 1.0e-4f);
     assert(std::fabs(pose.parts[12].position.z - 8.0f) < 1.0e-4f);
     assert(std::fabs(pose.parts[13].position.x + 1.0f) < 1.0e-4f);
     assert(std::fabs(pose.parts[14].position.x + 3.0f) < 1.0e-4f);
-    assert(std::fabs(pose.parts[15].position.x + 5.0f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[15].position.x + 4.5f) < 1.0e-4f);
     assert(std::fabs(pose.parts[16].position.x + 6.0f) < 1.0e-4f);
     assert(std::fabs(pose.parts[17].position.x - 1.0f) < 1.0e-4f);
     assert(std::fabs(pose.parts[20].position.x - 6.0f) < 1.0e-4f);
@@ -276,7 +282,7 @@ int main() {
     assert(std::fabs(pose.jointAnchors[0].position.x + 1.0f) < 1.0e-4f);
     assert(std::fabs(pose.jointAnchors[1].position.z + 5.0f) < 1.0e-4f);
     assert(std::fabs(pose.jointAnchors[2].position.z + 6.0f) < 1.0e-4f);
-    assert(std::fabs(pose.jointAnchors[7].position.z - 1.5f) < 1.0e-4f);
+    assert(std::fabs(pose.jointAnchors[7].position.z - 2.0f) < 1.0e-4f);
     assert(std::fabs(pose.jointAnchors[8].position.z - 3.0f) < 1.0e-4f);
     assert(std::fabs(pose.jointAnchors[9].position.z - 4.5f) < 1.0e-4f);
     assert(std::fabs(pose.jointAnchors[10].position.z - 6.0f) < 1.0e-4f);
@@ -499,6 +505,6 @@ int main() {
     assert(contactStats.worstBodyPartA <= kPartCount);
     assert(contactStats.worstBodyPartB <= kPartCount);
 
-    std::cout << "Newdoll skeleton bridge tests passed: 19 tags mapped to 21 controller parts.\n";
+    std::cout << "Newdoll skeleton bridge tests passed: 24 tags mapped to 21 controller parts.\n";
     return 0;
 }
