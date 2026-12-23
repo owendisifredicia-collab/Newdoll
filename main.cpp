@@ -26,6 +26,10 @@ bool gLogJointAnchors = true;
 bool gLogControllerBinding = true;
 bool gLogSkeletonDiagnostics = false;
 bool gPersistentPhysics = true;
+bool gRagdollOnDeath = true;
+bool gRagdollTestMode = false;
+bool gPlayerRagdollActive = false;
+bool gRagdollWriteBackLogged = false;
 
 newdoll::ActiveRagdollController gPlayerPhysicsController;
 CPed* gPlayerPhysicsPed = nullptr;
@@ -59,6 +63,35 @@ float gPhysicsMaxPartShift = 0.0f;
 float gPhysicsTotalDelta = 0.0f;
 
 void LogBoth(const char* format, ...);
+
+bool ActivatePlayerRagdoll(const newdoll::SkeletonPose& pose)
+{
+    if (!gPlayerPhysicsReady || !pose.valid || gPlayerRagdollActive) return false;
+
+    auto settings = gPlayerPhysicsController.Settings();
+    settings.gravity = {0.0f, 0.0f, -9.81f};
+    settings.groundHeight = std::min(
+        pose.parts[3].position.z,
+        pose.parts[6].position.z) - 0.08f;
+    settings.groundCollision = true;
+    settings.bodyCollision = true;
+    settings.muscleMotors = false;
+    settings.positionMuscleStiffness = 0.0f;
+    settings.positionMuscleDamping = 0.0f;
+    settings.maxPositionAcceleration = 0.0f;
+    gPlayerPhysicsController.SetSettings(settings);
+
+    auto& pelvis = gPlayerPhysicsController.MutablePart(0);
+    pelvis.angularVelocity.x += 1.10f;
+    pelvis.velocity.y += 0.25f;
+    auto& chest = gPlayerPhysicsController.MutablePart(10);
+    chest.angularVelocity.x += 0.65f;
+
+    gPlayerRagdollActive = true;
+    gRagdollWriteBackLogged = false;
+    LogBoth("ACTIVE RAGDOLL ENGAGED: gravity=%.2f, ground=%.3f, 21 parts, 20 joints; HAnim write-back armed.", settings.gravity.z, settings.groundHeight);
+    return true;
+}
 
 void ResetPhysicsSummary()
 {
@@ -99,6 +132,8 @@ bool AdvancePersistentPlayerPhysics(
         gPlayerPhysicsPed = ped;
         gPlayerPhysicsReady = false;
         gHavePlayerPhysicsTick = false;
+        gPlayerRagdollActive = false;
+        gRagdollWriteBackLogged = false;
         ResetPhysicsSummary();
     }
 
@@ -152,7 +187,8 @@ bool AdvancePersistentPlayerPhysics(
     gLastPlayerPhysicsTick = now;
     gHavePlayerPhysicsTick = true;
 
-    if (!newdoll::UpdateControllerMuscleTargetsFromSkeletonPose(
+    if (!gPlayerRagdollActive &&
+        !newdoll::UpdateControllerMuscleTargetsFromSkeletonPose(
             gPlayerPhysicsController, pose, frameDelta)) {
         LogBoth("Persistent player physics paused: invalid animation target pose.");
         gHavePlayerPhysicsTick = false;
@@ -321,6 +357,8 @@ ON_MOD_LOAD()
         cfg->GetBool("log_controller_binding", true, "Diagnostics");
     gPersistentPhysics =
         cfg->GetBool("persistent_physics", true, "Runtime");
+    gRagdollOnDeath = cfg->GetBool("ragdoll_on_death", true, "Ragdoll");
+    gRagdollTestMode = cfg->GetBool("ragdoll_test_mode", false, "Ragdoll");
     cfg->Save();
 
     if (!enabled) {
@@ -335,7 +373,7 @@ ON_MOD_LOAD()
 
     LogBoth("Active-ragdoll core initialized (21 parts / 20 joints, 60 Hz).");
     LogBoth("Persistent player physics %s.", gPersistentPhysics ? "enabled" : "disabled");
-    LogBoth("Runtime currently uses a ped-local shadow simulation; game matrix write-back is disabled.");
+    LogBoth("Idle state follows animation; death/test handoff enables physics-owned pose write-back to HAnim.");
 
     if (probePlayerSkeleton || gPersistentPhysics) {
         Events::pedPreRenderEvent += [](CPed* ped) {
@@ -351,6 +389,8 @@ ON_MOD_LOAD()
                 gPlayerPhysicsPed = ped;
                 gPlayerPhysicsReady = false;
                 gHavePlayerPhysicsTick = false;
+                gPlayerRagdollActive = false;
+                gRagdollWriteBackLogged = false;
                 ResetPhysicsSummary();
             }
 
@@ -386,6 +426,24 @@ ON_MOD_LOAD()
 
             if (gPersistentPhysics) {
                 AdvancePersistentPlayerPhysics(ped, pose, now);
+
+                const bool shouldActivateRagdoll =
+                    !gPlayerRagdollActive &&
+                    (gRagdollTestMode || (gRagdollOnDeath && !ped->IsAlive()));
+                if (shouldActivateRagdoll) ActivatePlayerRagdoll(pose);
+
+                if (gPlayerRagdollActive) {
+                    if (newdoll::WriteGtaSaRagdollPose(ped, gPlayerPhysicsController)) {
+                        if (!gRagdollWriteBackLogged) {
+                            LogBoth("HAnim ragdoll write-back active: all 19 source bones committed.");
+                            gRagdollWriteBackLogged = true;
+                        }
+                    } else {
+                        static unsigned int writeBackFailureCount = 0;
+                        if ((writeBackFailureCount++ % 120u) == 0u)
+                            LogBoth("WARNING: HAnim ragdoll write-back rejected this frame; physics controller retained.");
+                    }
+                }
             }
 
             if (!gLogSkeletonDiagnostics || !logPoseSample) return;

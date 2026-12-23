@@ -201,4 +201,10 @@ bool CaptureGtaSaSkeletonPose(
     SkeletonPose& output,
     SkeletonProbeDiagnostics* diagnostics = nullptr);
 
+// Writes the simulated 21-part controller pose back into the 19 GTA SA HAnim
+// node matrices after animation has updated them for the current render frame.
+bool WriteGtaSaRagdollPose(
+    CPed* ped,
+    const ActiveRagdollController& controller);
+
 } // namespace newdoll
