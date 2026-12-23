@@ -399,11 +399,9 @@ int main() {
     StepStats contactStats{};
     assert(contactDiagnosticController.Step(kFixedStep, &contactStats));
     assert(contactStats.finite);
-    // 210 total pairs - 20 directly jointed neighbours - the expected
-    // proximal thigh/thigh proxy overlap = 189 tested collision pairs.
-    assert(contactStats.bodyPairsTested == 189);
-    assert(!(contactStats.worstBodyPartA == 1 &&
-             contactStats.worstBodyPartB == 4));
+    // 210 total pairs - 20 directly jointed pairs - 23 pairs that share
+    // one intervening joint = 167 non-local collision pairs.
+    assert(contactStats.bodyPairsTested == 167);
     assert(std::isfinite(contactStats.maxJointAnchorError));
     assert(std::isfinite(contactStats.maxBodyPenetration));
     assert(contactStats.worstJointIndex <= kJointCount);
