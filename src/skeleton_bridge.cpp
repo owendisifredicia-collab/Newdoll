@@ -72,36 +72,6 @@ Transform Interpolate(const Transform& a, const Transform& b, float t) {
     return result;
 }
 
-// Sample the torso centreline by arc length. The source skeleton has only two
-// non-zero intervals between pelvis, Spine1 and Neck; the controller has four
-// torso segments.
-bool SampleTorsoCurve(
-    const Transform& pelvis,
-    const Transform& spine1,
-    const Transform& neck,
-    float fraction,
-    Transform& result) {
-    const float firstLength = Distance(pelvis.position, spine1.position);
-    const float secondLength = Distance(spine1.position, neck.position);
-    const float totalLength = firstLength + secondLength;
-    if (!std::isfinite(totalLength) || totalLength <= 1.0e-4f) return false;
-
-    const float clampedFraction = std::max(0.0f, std::min(1.0f, fraction));
-    const float distanceAlong = totalLength * clampedFraction;
-    if (firstLength > 1.0e-5f && distanceAlong <= firstLength) {
-        result = Interpolate(pelvis, spine1, distanceAlong / firstLength);
-        return true;
-    }
-    if (secondLength <= 1.0e-5f) {
-        result = spine1;
-        return true;
-    }
-    const float secondDistance = std::max(0.0f, distanceAlong - firstLength);
-    result = Interpolate(
-        spine1, neck, std::min(1.0f, secondDistance / secondLength));
-    return true;
-}
-
 bool PointToLocal(const Vec3& point, const Transform& frame, Vec3& local) {
     if (!IsFinite(point) || !IsValidTransform(frame)) return false;
     const Quat normalized = Normalize(frame.rotation);
