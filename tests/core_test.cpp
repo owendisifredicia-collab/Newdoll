@@ -1,6 +1,7 @@
 #include "../src/active_ragdoll.hpp"
 
 #include <cassert>
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <string>
