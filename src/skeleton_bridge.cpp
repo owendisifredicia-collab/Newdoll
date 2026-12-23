@@ -304,73 +304,74 @@ bool BuildSkeletonPose(
     }
     output.sourceBones = source;
 
-    // Source order follows kGtaSaBoneTags.
+    // Source order follows the actual ePedBones tags:
+    // torso, right arm (including hand), left arm, then both legs (including feet).
     constexpr std::size_t pelvis1 = 0, pelvis = 1, spine1 = 2;
     constexpr std::size_t upperTorso = 3, neck = 4, head = 5;
     constexpr std::size_t rightClavicle = 6, rightUpperArm = 7;
-    constexpr std::size_t rightForeArm = 8, rightWrist = 9;
-    constexpr std::size_t leftClavicle = 10, leftUpperArm = 11;
-    constexpr std::size_t leftForeArm = 12, leftWrist = 13;
-    constexpr std::size_t leftThigh = 14, leftCalf = 15, leftAnkle = 16;
-    constexpr std::size_t rightThigh = 17, rightCalf = 18, rightAnkle = 19;
+    constexpr std::size_t rightForeArm = 8, rightWrist = 9, rightHand = 10;
+    constexpr std::size_t leftClavicle = 11, leftUpperArm = 12;
+    constexpr std::size_t leftForeArm = 13, leftWrist = 14, leftHand = 15;
+    constexpr std::size_t leftThigh = 16, leftCalf = 17;
+    constexpr std::size_t leftAnkle = 18, leftFoot = 19;
+    constexpr std::size_t rightThigh = 20, rightCalf = 21;
+    constexpr std::size_t rightAnkle = 22, rightFoot = 23;
 
-    const Transform torsoStart = Midpoint(source[pelvis1], source[pelvis]);
+    // Preserve the real GTA pelvis and Spine1 pivots. Three synthetic points
+    // subdivide the upper torso-to-spine chain for the four physical torso links.
     std::array<Transform, 5> torsoJoints{};
-    for (std::size_t i = 0; i < torsoJoints.size(); ++i) {
-        if (!SampleTorsoCurve(
-                torsoStart, source[spine1], source[upperTorso],
-                static_cast<float>(i) / 4.0f, torsoJoints[i])) {
-            output = {};
-            return false;
-        }
-    }
+    torsoJoints[0] = Midpoint(source[pelvis1], source[pelvis]);
+    torsoJoints[1] = source[spine1];
+    torsoJoints[2] = Interpolate(source[spine1], source[upperTorso], 1.0f/3.0f);
+    torsoJoints[3] = Interpolate(source[spine1], source[upperTorso], 2.0f/3.0f);
+    torsoJoints[4] = source[upperTorso];
 
     auto& p = output.parts;
     p[0] = source[pelvis1];
     p[1] = Midpoint(source[leftThigh], source[leftCalf]);
     p[2] = Midpoint(source[leftCalf], source[leftAnkle]);
-    p[3] = source[leftAnkle];
+    p[3] = source[leftFoot];
     p[4] = Midpoint(source[rightThigh], source[rightCalf]);
     p[5] = Midpoint(source[rightCalf], source[rightAnkle]);
-    p[6] = source[rightAnkle];
+    p[6] = source[rightFoot];
 
-    p[7] = Interpolate(torsoJoints[0], torsoJoints[1], 0.5f);
-    p[8] = Interpolate(torsoJoints[1], torsoJoints[2], 0.5f);
-    p[9] = Interpolate(torsoJoints[2], torsoJoints[3], 0.5f);
-    p[10] = Interpolate(torsoJoints[3], torsoJoints[4], 0.5f);
+    p[7] = Midpoint(torsoJoints[0], torsoJoints[1]);
+    p[8] = Midpoint(torsoJoints[1], torsoJoints[2]);
+    p[9] = Midpoint(torsoJoints[2], torsoJoints[3]);
+    p[10] = Midpoint(torsoJoints[3], torsoJoints[4]);
     p[11] = Midpoint(source[neck], source[head]);
     p[12] = source[head];
 
     p[13] = Midpoint(source[leftClavicle], source[leftUpperArm]);
     p[14] = Midpoint(source[leftUpperArm], source[leftForeArm]);
     p[15] = Midpoint(source[leftForeArm], source[leftWrist]);
-    p[16] = source[leftWrist];
+    p[16] = source[leftHand];
     p[17] = Midpoint(source[rightClavicle], source[rightUpperArm]);
     p[18] = Midpoint(source[rightUpperArm], source[rightForeArm]);
     p[19] = Midpoint(source[rightForeArm], source[rightWrist]);
-    p[20] = source[rightWrist];
+    p[20] = source[rightHand];
 
     std::array<Vec3, kJointCount> jointPositions{};
-    jointPositions[0] = source[leftThigh].position;
-    jointPositions[1] = source[leftCalf].position;
-    jointPositions[2] = source[leftAnkle].position;
-    jointPositions[3] = source[rightThigh].position;
-    jointPositions[4] = source[rightCalf].position;
-    jointPositions[5] = source[rightAnkle].position;
-    jointPositions[6] = torsoJoints[0].position;
-    jointPositions[7] = torsoJoints[1].position;
+    jointPositions[0] = source[leftThigh].position;      // left hip
+    jointPositions[1] = source[leftCalf].position;       // left knee
+    jointPositions[2] = source[leftAnkle].position;      // left ankle
+    jointPositions[3] = source[rightThigh].position;     // right hip
+    jointPositions[4] = source[rightCalf].position;      // right knee
+    jointPositions[5] = source[rightAnkle].position;     // right ankle
+    jointPositions[6] = torsoJoints[0].position;         // pelvis / trunk root
+    jointPositions[7] = torsoJoints[1].position;         // real Spine1 pivot
     jointPositions[8] = torsoJoints[2].position;
     jointPositions[9] = torsoJoints[3].position;
-    jointPositions[10] = source[upperTorso].position;
-    jointPositions[11] = source[neck].position;
+    jointPositions[10] = source[upperTorso].position;    // upper torso
+    jointPositions[11] = source[neck].position;          // neck
     jointPositions[12] = source[leftClavicle].position;
-    jointPositions[13] = source[leftUpperArm].position;
-    jointPositions[14] = source[leftForeArm].position;
-    jointPositions[15] = source[leftWrist].position;
+    jointPositions[13] = source[leftUpperArm].position;  // left shoulder
+    jointPositions[14] = source[leftForeArm].position;   // left elbow
+    jointPositions[15] = source[leftWrist].position;     // left wrist
     jointPositions[16] = source[rightClavicle].position;
-    jointPositions[17] = source[rightUpperArm].position;
-    jointPositions[18] = source[rightForeArm].position;
-    jointPositions[19] = source[rightWrist].position;
+    jointPositions[17] = source[rightUpperArm].position; // right shoulder
+    jointPositions[18] = source[rightForeArm].position;  // right elbow
+    jointPositions[19] = source[rightWrist].position;    // right wrist
 
     const auto& layout = DefaultJointLayout();
     for (std::size_t i = 0; i < kJointCount; ++i) {
