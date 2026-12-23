@@ -292,9 +292,37 @@ bool ActiveRagdollController::Step(float frameDelta, StepStats* outputStats) {
 void ActiveRagdollController::FixedStep(StepStats& stats) {
     if (settings_.muscleMotors) ApplyMuscleMotors();
     IntegrateBodies();
-    SolveJointAnchors(stats);
-    if (settings_.bodyCollision) SolveBodyContacts(stats);
+
+    // Joint anchors and self-collision can push against each other. Iterate
+    // both constraints so collision correction cannot leave a large residual
+    // joint error at the end of the same fixed step.
+    constexpr std::uint32_t kConstraintIterations = 3;
+    for (std::uint32_t iteration = 0; iteration < kConstraintIterations; ++iteration) {
+        SolveJointAnchors(stats);
+        if (settings_.bodyCollision) SolveBodyContacts(stats);
+    }
     if (settings_.groundCollision) SolveGroundContacts(stats);
+
+    // Report the residual after all constraints, rather than the largest
+    // pre-correction error encountered during an earlier solver iteration.
+    stats.maxJointAnchorError = 0.0f;
+    stats.worstJointIndex = static_cast<std::uint32_t>(kJointCount);
+    for (std::size_t jointIndex = 0; jointIndex < kJointCount; ++jointIndex) {
+        const JointDefinition& joint = joints_[jointIndex];
+        const BodyPart& parent = parts_[joint.parent];
+        const BodyPart& child = parts_[joint.child];
+        if (!parent.enabled || !child.enabled) continue;
+
+        const Vec3 parentPoint = Add(parent.transform.position,
+                                     Rotate(parent.transform.rotation, joint.parentAnchor));
+        const Vec3 childPoint = Add(child.transform.position,
+                                    Rotate(child.transform.rotation, joint.childAnchor));
+        const float errorLength = Length(Sub(childPoint, parentPoint));
+        if (std::isfinite(errorLength) && errorLength > stats.maxJointAnchorError) {
+            stats.maxJointAnchorError = errorLength;
+            stats.worstJointIndex = static_cast<std::uint32_t>(jointIndex);
+        }
+    }
 }
 
 void ActiveRagdollController::ApplyMuscleMotors() {
@@ -362,10 +390,6 @@ void ActiveRagdollController::SolveJointAnchors(StepStats& stats) {
                                     Rotate(child.transform.rotation, joint.childAnchor));
         Vec3 error = Sub(childPoint, parentPoint);
         const float errorLength = Length(error);
-        if (std::isfinite(errorLength) && errorLength > stats.maxJointAnchorError) {
-            stats.maxJointAnchorError = errorLength;
-            stats.worstJointIndex = static_cast<std::uint32_t>(jointIndex);
-        }
         if (errorLength > joint.maxAnchorCorrection && joint.maxAnchorCorrection > 0.0f) {
             error = Mul(error, joint.maxAnchorCorrection / errorLength);
             ++stats.clampedAnchors;
