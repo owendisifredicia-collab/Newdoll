@@ -432,6 +432,61 @@ bool BuildOrderedSkeleton(const SkeletonPose& pose, DeliriumSession& session, st
     return true;
 }
 
+bool BuildCurrentRigFrames(
+    const SkeletonPose& pose,
+    const DeliriumSession& session,
+    std::vector<float>& frames,
+    std::string& error) {
+    const std::size_t count = session.matrixIndices.size();
+    if (!pose.valid || count == 0 || count != pose.hanimNodeCount ||
+        session.metresPerGameUnit <= 0.0f ||
+        !std::isfinite(session.metresPerGameUnit)) {
+        error = "invalid current HAnim pose or rig scale";
+        return false;
+    }
+
+    std::vector<Transform> worldFrames(count);
+    frames.assign(count * 7, 0.0f);
+    for (std::size_t rigIndex = 0; rigIndex < count; ++rigIndex) {
+        const std::int32_t matrixIndex = session.matrixIndices[rigIndex];
+        if (matrixIndex < 0 || static_cast<std::size_t>(matrixIndex) >= count) {
+            error = "current HAnim matrix index is out of range";
+            return false;
+        }
+        const Transform& local =
+            pose.hanimLocalTransforms[static_cast<std::size_t>(matrixIndex)];
+        const std::int32_t parentRigIndex = session.parentByRigIndex[rigIndex];
+        if (!IsFinite(local.position) || !IsFinite(local.rotation)) {
+            error = "current animated HAnim frame is non-finite";
+            return false;
+        }
+        if (parentRigIndex < -1 ||
+            (parentRigIndex >= 0 && static_cast<std::size_t>(parentRigIndex) >= rigIndex)) {
+            error = "current HAnim parent order is invalid";
+            return false;
+        }
+        worldFrames[rigIndex] = parentRigIndex < 0
+            ? local
+            : Compose(worldFrames[static_cast<std::size_t>(parentRigIndex)], local);
+        const Transform& world = worldFrames[rigIndex];
+        if (!IsFinite(world.position) || !IsFinite(world.rotation)) {
+            error = "current animated world frame is non-finite";
+            return false;
+        }
+
+        const std::size_t base = rigIndex * 7;
+        const Quat rotation = Normalize(world.rotation);
+        frames[base+0] = world.position.x * session.metresPerGameUnit;
+        frames[base+1] = world.position.y * session.metresPerGameUnit;
+        frames[base+2] = world.position.z * session.metresPerGameUnit;
+        frames[base+3] = rotation.x;
+        frames[base+4] = rotation.y;
+        frames[base+5] = rotation.z;
+        frames[base+6] = rotation.w;
+    }
+    return true;
+}
+
 } // namespace
 
 bool InitializeDeliriumEngine(const char* amlConfigPath, DeliriumLogFn log) {
@@ -593,8 +648,18 @@ bool StartDeliriumRagdoll(CPed*, const SkeletonPose& pose) {
         DestroySession();
         return false;
     }
-    if (gApi.rigTake(gSession.rig, gSession.agent, gSession.restFrames.data(), nullptr, 0.0f) < 0) {
-        Log(LastError("nm_rig_take failed; animation handoff rejected"));
+    // The rig is fitted from the neutral bind pose, but takeover must use
+    // the skeleton's ACTUAL current animation frames. Passing restFrames here
+    // makes NM start from the neutral pose while GTA is still in a walk/death
+    // pose, producing a visible snap and distorted first physics frames.
+    std::vector<float> currentFrames;
+    if (!BuildCurrentRigFrames(pose, gSession, currentFrames, error)) {
+        Log("Delirium current-pose handoff rejected: " + error);
+        DestroySession();
+        return false;
+    }
+    if (gApi.rigTake(gSession.rig, gSession.agent, currentFrames.data(), nullptr, 0.0f) < 0) {
+        Log(LastError("nm_rig_take failed for current animated HAnim pose"));
         DestroySession();
         return false;
     }
@@ -616,14 +681,25 @@ bool AdvanceDeliriumRagdoll(float frameDeltaSeconds, DeliriumPoseFrame& output) 
     if (!gSession.active || !gSession.agent || !gSession.rig || !gSession.world ||
         !std::isfinite(frameDeltaSeconds) || frameDeltaSeconds < 0.0f) return false;
 
-    // Upstream's LEAD-mode contract explicitly recommends one fixed 1/60 s
-    // step per host frame. Wall-clock dt around 1/60 creates alternating
-    // zero/two-step frames and visible stutter, so do not feed render dt here.
-    (void)frameDeltaSeconds;
-    if (gApi.agentStep(gSession.agent, gSession.world, 1.0f/60.0f) < 0) {
-        Log(LastError("Delirium physics step failed"));
-        return false;
+    // nm_agent_step is a fixed 60 Hz simulation step. Advance enough fixed
+    // steps to cover elapsed wall time; one step per render callback makes
+    // physics run at half speed when GTA renders at 30 FPS.
+    constexpr float kFixedStepSeconds = 1.0f / 60.0f;
+    constexpr float kMaximumAccumulatedSeconds = kFixedStepSeconds * 8.0f;
+    const float acceptedFrameDelta = std::min(frameDeltaSeconds, 0.25f);
+    gSession.accumulator = std::min(
+        gSession.accumulator + acceptedFrameDelta,
+        kMaximumAccumulatedSeconds);
+    std::uint32_t steps = 0;
+    while (gSession.accumulator + 1.0e-6f >= kFixedStepSeconds && steps < 8u) {
+        if (gApi.agentStep(gSession.agent, gSession.world, kFixedStepSeconds) < 0) {
+            Log(LastError("Delirium fixed physics step failed"));
+            return false;
+        }
+        gSession.accumulator -= kFixedStepSeconds;
+        ++steps;
     }
+    if (gSession.accumulator < 0.0f) gSession.accumulator = 0.0f;
 
     const std::int32_t hipsIndex = gApi.rigPose(gSession.rig, gSession.agent, gSession.poseOutput.data());
     if (hipsIndex < 0 || static_cast<std::size_t>(hipsIndex) >= gSession.matrixIndices.size()) {
