@@ -70,7 +70,7 @@ jobs:
             -o third_party/libdelirium_room.so
           sha256sum third_party/libdelirium_room.so
           readelf -h third_party/libdelirium_room.so | grep -q "AArch64"
-          for symbol in nm_version nm_core_version nm_number_schema nm_numbers_are_provisional nm_unlock_own nm_own_character nm_init_character nm_rig_joints nm_rig_check nm_rig_create nm_rig_take nm_rig_pose; do
+          for symbol in nm_version nm_core_version nm_number_schema nm_numbers_are_provisional nm_unlock_own nm_own_character nm_init_character nm_agent_task_relax nm_agent_hold nm_agent_follow nm_msg_send_text nm_rig_joints nm_rig_check nm_rig_create nm_rig_take nm_rig_pose nm_rig_incoming; do
             nm -D --defined-only third_party/libdelirium_room.so | grep -q " $symbol$" || { echo "Missing Delirium SDK export: $symbol"; exit 1; }
           done
 
