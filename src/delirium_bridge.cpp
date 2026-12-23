@@ -803,7 +803,7 @@ bool DeliriumEngineAvailable() {
     return gApi.handle != nullptr;
 }
 
-bool StartDeliriumRagdoll(CPed*, const SkeletonPose& pose, bool followAnimation) {
+bool StartDeliriumRagdoll(CPed* ped, const SkeletonPose& pose, bool followAnimation) {
     if (!gApi.handle || gSession.active) return false;
     DestroySession();
 
@@ -872,10 +872,26 @@ bool StartDeliriumRagdoll(CPed*, const SkeletonPose& pose, bool followAnimation)
     float floorZ = std::min(pose.sourceBones[19].position.z, pose.sourceBones[23].position.z)
         * gSession.metresPerGameUnit - 0.035f;
     gSession.world = gApi.worldCreate();
-    if (!gSession.world || gApi.worldAddFloor(gSession.world, 0.0f, 0.0f, floorZ, 10.0f) < 0) {
-        Log(LastError("Delirium world/floor creation failed"));
+    if (!gSession.world) {
+        Log(LastError("Delirium world creation failed"));
         DestroySession();
         return false;
+    }
+    const bool initialTerrainReady = UpdateTerrainPatch(ped, true);
+    const float fallbackFloorZ = floorZ -
+        ((gApi.worldSetMesh && initialTerrainReady) ? 2.5f :
+         (gApi.worldSetMesh ? 2.5f : 0.0f));
+    if (gApi.worldAddFloor(gSession.world, 0.0f, 0.0f, fallbackFloorZ, 10.0f) < 0) {
+        Log(LastError("Delirium safety floor creation failed"));
+        DestroySession();
+        return false;
+    }
+    if (initialTerrainReady) {
+        Log("Delirium GTA ground patch active: 9x9 sampled heightfield, 0.75 m spacing, local radius 3 m; fallback floor is 2.5 m below the sampled surface.");
+    } else if (gApi.worldSetMesh) {
+        Log("WARNING: GTA ground sampling found no usable patch; retaining a lower safety floor until a valid patch is available.");
+    } else {
+        Log("WARNING: this SDK lacks nm_world_set_mesh; using the legacy flat floor.");
     }
     const float agentPosition[3] = {0.0f, 0.0f, floorZ};
     gSession.agent = gApi.agentCreate(gSession.fittedBuild, agentPosition, 0.0f, 0.5f);
@@ -908,27 +924,31 @@ bool StartDeliriumRagdoll(CPed*, const SkeletonPose& pose, bool followAnimation)
         return false;
     }
     if (followAnimation) {
-        // A living/test ped must NOT receive nm_agent_task_relax: that task is
-        // Delirium's limp/lying state, intended for knock-outs and deaths.
-        // Mirror the upstream Unity adapter: balance the body, feed the live
-        // animation each frame, and let NM's follow/hold drives keep its gait.
-        if (gApi.agentHold(gSession.agent, "fb", 14.0f, 1.0f, 1.0f) < 0) {
-            Log(LastError("nm_agent_hold(fb) failed for living active ragdoll"));
-            DestroySession();
-            return false;
-        }
-        if (gApi.agentFollow(gSession.agent, "fb", 1.0f) < 0) {
-            Log(LastError("nm_agent_follow(fb) failed for living active ragdoll"));
-            DestroySession();
-            return false;
-        }
+        // Living peds must not receive the limp/lying Relax task. Start native
+        // balance first, then let PSAnimateStable arbitrate animation against
+        // balance and reactions instead of forcing every joint to follow GTA.
         if (gApi.messageSendText(gSession.agent, gSession.world, "bodyBalance start=true") < 0) {
             Log(LastError("bodyBalance start failed for living active ragdoll"));
             DestroySession();
             return false;
         }
+
         gSession.animationFollow = true;
-        Log("Delirium living mode: bodyBalance + full-body follow/hold enabled; live GTA animation will feed the native rig each callback.");
+        gSession.psAnimateEnabled = false;
+        if (gApi.agentPsAnimateConfigure && gApi.agentPsAnimatePose &&
+            gApi.agentPsAnimateConfigure(gSession.agent, 0, nullptr, 0) >= 0) {
+            gSession.psAnimateEnabled = true;
+            Log("Delirium living mode: native bodyBalance + PSAnimateStable ADAPTIVE; balance, stepping and reactions own the drives when needed.");
+        } else {
+            // ABI-compatible fallback for older SDK copies. No full-body hold:
+            // the animation is only a soft target, not a hard joint owner.
+            if (gApi.agentFollow(gSession.agent, "fb", 0.22f) < 0) {
+                Log(LastError("soft nm_agent_follow fallback failed for living active ragdoll"));
+                DestroySession();
+                return false;
+            }
+            Log("WARNING: PSAnimateStable unavailable; using soft full-body animation follow at weight 0.22 without a stiffness override.");
+        }
     } else {
         // Dead peds intentionally become limp. Relax belongs only to this path.
         if (gApi.agentTaskRelax(gSession.agent, -1.0f, -1.0f) < 0) {
@@ -937,13 +957,36 @@ bool StartDeliriumRagdoll(CPed*, const SkeletonPose& pose, bool followAnimation)
             return false;
         }
         gSession.animationFollow = false;
+        gSession.psAnimateEnabled = false;
     }
+
+    const std::int32_t initialHipsIndex =
+        gApi.rigPose(gSession.rig, gSession.agent, gSession.poseOutput.data());
+    if (initialHipsIndex < 0 ||
+        static_cast<std::size_t>(initialHipsIndex) >= gSession.matrixIndices.size()) {
+        Log(LastError("initial nm_rig_pose failed after handoff"));
+        DestroySession();
+        return false;
+    }
+    for (std::size_t i=0; i<nodeCount*4+3; ++i) {
+        if (!std::isfinite(gSession.poseOutput[i])) {
+            Log("Initial Delirium pose contains a non-finite value; refusing ragdoll ownership.");
+            DestroySession();
+            return false;
+        }
+    }
+    gSession.previousPoseOutput = gSession.poseOutput;
+    gSession.poseHipsRigIndex = initialHipsIndex;
+    gSession.poseHistoryValid = true;
 
     gSession.active = true;
     Log("Delirium ragdoll engaged: full HAnim hierarchy=" + std::to_string(nodeCount) +
         ", 21 physics parts, 20 articulated joints, measured scale=" +
-        std::to_string(gSession.metresPerGameUnit) + " m/game-unit; 60 Hz fixed-step; flat local floor only; mode=" +
-        std::string(followAnimation ? "living-animation-follow" : "dead-relaxed") + ".");
+        std::to_string(gSession.metresPerGameUnit) + " m/game-unit; fixed 60 Hz solver; " +
+        (gSession.terrainMeshReady ? "GTA sampled ground patch" : "safety floor fallback") +
+        "; mode=" + std::string(followAnimation
+            ? (gSession.psAnimateEnabled ? "living-adaptive-muscle" : "living-soft-follow")
+            : "dead-relaxed") + ".");
     return true;
 }
 
@@ -960,6 +1003,32 @@ bool UpdateDeliriumRagdollAnimationPose(const SkeletonPose& pose) {
     if (gApi.rigIncoming(gSession.rig, gSession.agent, currentFrames.data()) < 0) {
         Log(LastError("nm_rig_incoming failed for current GTA animation"));
         return false;
+    }
+
+    if (gSession.psAnimateEnabled) {
+        std::array<float, kPartCount*7> physicalPose{};
+        for (std::size_t part=0; part<kPartCount; ++part) {
+            const Transform& transform=pose.parts[part];
+            if (!IsFinite(transform.position) || !IsFinite(transform.rotation)) {
+                Log("PSAnimateStable input rejected: mapped GTA part transform is non-finite.");
+                return false;
+            }
+            const Quat rotation=Normalize(transform.rotation);
+            const std::size_t base=part*7;
+            physicalPose[base+0]=transform.position.x*gSession.metresPerGameUnit;
+            physicalPose[base+1]=transform.position.y*gSession.metresPerGameUnit;
+            physicalPose[base+2]=transform.position.z*gSession.metresPerGameUnit;
+            physicalPose[base+3]=rotation.x;
+            physicalPose[base+4]=rotation.y;
+            physicalPose[base+5]=rotation.z;
+            physicalPose[base+6]=rotation.w;
+        }
+        if (!gApi.agentPsAnimatePose ||
+            gApi.agentPsAnimatePose(gSession.agent, physicalPose.data(),
+                static_cast<std::int32_t>(kPartCount)) < 0) {
+            Log(LastError("nm_agent_psanimate_pose failed for current GTA animation"));
+            return false;
+        }
     }
     return true;
 }
@@ -982,10 +1051,26 @@ bool AdvanceDeliriumRagdoll(float frameDeltaSeconds, DeliriumPoseFrame& output) 
     std::uint32_t stepsThisCallback = 0;
     while (gSession.fixedStepAccumulator + 1.0e-6f >= kFixedStepSeconds &&
            stepsThisCallback < kMaxStepsPerCallback) {
+        gSession.previousPoseOutput = gSession.poseOutput;
         if (gApi.agentStep(gSession.agent, gSession.world, kFixedStepSeconds) < 0) {
             Log(LastError("Delirium fixed physics step failed"));
             return false;
         }
+        const std::int32_t hipsIndex =
+            gApi.rigPose(gSession.rig, gSession.agent, gSession.poseOutput.data());
+        if (hipsIndex < 0 ||
+            static_cast<std::size_t>(hipsIndex) >= gSession.matrixIndices.size()) {
+            Log(LastError("nm_rig_pose failed during fixed physics step"));
+            return false;
+        }
+        for (std::size_t i=0; i<gSession.matrixIndices.size()*4+3; ++i) {
+            if (!std::isfinite(gSession.poseOutput[i])) {
+                Log("Delirium fixed-step output contains a non-finite transform.");
+                return false;
+            }
+        }
+        gSession.poseHipsRigIndex=hipsIndex;
+        gSession.poseHistoryValid=true;
         gSession.fixedStepAccumulator -= kFixedStepSeconds;
         ++stepsThisCallback;
         ++gSession.diagnosticPhysicsSteps;
@@ -1025,33 +1110,46 @@ bool AdvanceDeliriumRagdoll(float frameDeltaSeconds, DeliriumPoseFrame& output) 
         gSession.diagnosticMaxDelta = 0.0f;
     }
 
-    const std::int32_t hipsIndex = gApi.rigPose(gSession.rig, gSession.agent, gSession.poseOutput.data());
-    if (hipsIndex < 0 || static_cast<std::size_t>(hipsIndex) >= gSession.matrixIndices.size()) {
-        Log(LastError("nm_rig_pose failed"));
+    if (!gSession.poseHistoryValid) {
+        Log("Delirium pose interpolation history is not initialized.");
         return false;
     }
 
+    const float alpha=std::clamp(gSession.fixedStepAccumulator/kFixedStepSeconds,0.0f,1.0f);
     output.nodeCount = gSession.matrixIndices.size();
-    output.hipsRigIndex = hipsIndex;
+    output.hipsRigIndex = gSession.poseHipsRigIndex;
     output.metresPerGameUnit = gSession.metresPerGameUnit;
     output.matrixIndices.fill(-1);
     for (std::size_t i = 0; i < output.nodeCount; ++i) {
         output.matrixIndices[i] = gSession.matrixIndices[i];
         const std::size_t base = i * 4;
-        Quat q{
-            gSession.poseOutput[base+0],
-            gSession.poseOutput[base+1],
-            gSession.poseOutput[base+2],
-            gSession.poseOutput[base+3]
+        const Quat previous{
+            gSession.previousPoseOutput[base+0], gSession.previousPoseOutput[base+1],
+            gSession.previousPoseOutput[base+2], gSession.previousPoseOutput[base+3]
         };
-        if (!IsFinite(q)) return false;
-        output.localRotations[i] = Normalize(q);
+        const Quat current{
+            gSession.poseOutput[base+0], gSession.poseOutput[base+1],
+            gSession.poseOutput[base+2], gSession.poseOutput[base+3]
+        };
+        if (!IsFinite(previous) || !IsFinite(current)) return false;
+        output.localRotations[i] = NlerpShortest(previous,current,alpha);
+        if (!IsFinite(output.localRotations[i])) return false;
     }
     const std::size_t rootBase = output.nodeCount * 4;
-    output.hipsPositionMetres = {
+    const Vec3 previousHips{
+        gSession.previousPoseOutput[rootBase+0],
+        gSession.previousPoseOutput[rootBase+1],
+        gSession.previousPoseOutput[rootBase+2]
+    };
+    const Vec3 currentHips{
         gSession.poseOutput[rootBase+0],
         gSession.poseOutput[rootBase+1],
         gSession.poseOutput[rootBase+2]
+    };
+    output.hipsPositionMetres = {
+        previousHips.x+(currentHips.x-previousHips.x)*alpha,
+        previousHips.y+(currentHips.y-previousHips.y)*alpha,
+        previousHips.z+(currentHips.z-previousHips.z)*alpha
     };
     return IsFinite(output.hipsPositionMetres);
 }
