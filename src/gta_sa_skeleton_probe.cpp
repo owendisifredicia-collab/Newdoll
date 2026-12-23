@@ -417,6 +417,21 @@ bool BuildNeutralHAnimBindPose(
     return true;
 }
 
+struct BindPoseCache {
+    CPed* ped = nullptr;
+    RpClump* clump = nullptr;
+    RpHAnimHierarchy* hierarchy = nullptr;
+    std::size_t nodeCount = 0;
+    std::array<Transform, kMaxHAnimNodes> localTransforms{};
+    std::array<Transform, kGtaSaBoneCount> sourceBones{};
+    std::size_t directNodeCount = 0;
+    std::size_t matchingSkinAtomics = 0;
+    std::size_t conflictingNodes = 0;
+    bool valid = false;
+};
+
+BindPoseCache gBindPoseCache{};
+
 } // namespace
 
 const char* SkeletonProbeFailureName(SkeletonProbeFailure failure) {
@@ -788,38 +803,62 @@ bool CaptureGtaSaSkeletonPose(
     output.hanimNodeCount = hierarchyNodeCount;
     output.hanimMatricesWorldSpace = hierarchyIsWorldSpace;
 
-    Transform pedWorldForBind = pedWorldTransform;
-    if (!hierarchyIsWorldSpace) {
-        const CMatrix* pedMatrix = ped->GetMatrix();
-        if (pedMatrix) {
-            RwMatrix pedWorldRw{};
-            pedWorldRw.right = {pedMatrix->right.x, pedMatrix->right.y, pedMatrix->right.z};
-            pedWorldRw.up = {pedMatrix->up.x, pedMatrix->up.y, pedMatrix->up.z};
-            pedWorldRw.at = {pedMatrix->at.x, pedMatrix->at.y, pedMatrix->at.z};
-            pedWorldRw.pos = {pedMatrix->pos.x, pedMatrix->pos.y, pedMatrix->pos.z};
-            SkeletonProbeFailure pedFailure = SkeletonProbeFailure::None;
-            MatrixToTransform(pedWorldRw, pedWorldForBind, pedFailure);
-        } else {
-            pedWorldForBind = {};
+    const bool bindCacheMatches =
+        gBindPoseCache.valid &&
+        gBindPoseCache.ped == ped &&
+        gBindPoseCache.clump == ped->m_pRwClump &&
+        gBindPoseCache.hierarchy == hierarchy &&
+        gBindPoseCache.nodeCount == hierarchyNodeCount;
+    if (bindCacheMatches) {
+        output.hanimBindLocalTransforms = gBindPoseCache.localTransforms;
+        output.sourceBindBones = gBindPoseCache.sourceBones;
+        output.hanimBindBoneCount = gBindPoseCache.directNodeCount;
+        output.hanimBindPoseValid = true;
+    } else {
+        Transform pedWorldForBind = pedWorldTransform;
+        bool pedWorldForBindValid = hierarchyIsWorldSpace;
+        if (!hierarchyIsWorldSpace) {
+            const CMatrix* pedMatrix = ped->GetMatrix();
+            if (pedMatrix) {
+                RwMatrix pedWorldRw{};
+                pedWorldRw.right = {pedMatrix->right.x, pedMatrix->right.y, pedMatrix->right.z};
+                pedWorldRw.up = {pedMatrix->up.x, pedMatrix->up.y, pedMatrix->up.z};
+                pedWorldRw.at = {pedMatrix->at.x, pedMatrix->at.y, pedMatrix->at.z};
+                pedWorldRw.pos = {pedMatrix->pos.x, pedMatrix->pos.y, pedMatrix->pos.z};
+                SkeletonProbeFailure pedFailure = SkeletonProbeFailure::None;
+                pedWorldForBindValid =
+                    MatrixToTransform(pedWorldRw, pedWorldForBind, pedFailure);
+            }
+        }
+
+        std::size_t matchingSkinAtomics = 0;
+        std::size_t conflictingBindNodes = 0;
+        output.hanimBindPoseValid = pedWorldForBindValid &&
+            BuildNeutralHAnimBindPose(
+                ped,
+                hierarchy,
+                parentByMatrixIndex.data(),
+                nodeTagByMatrixIndex.data(),
+                pedWorldForBind,
+                output,
+                output,
+                &matchingSkinAtomics,
+                &conflictingBindNodes);
+        if (output.hanimBindPoseValid) {
+            gBindPoseCache.ped = ped;
+            gBindPoseCache.clump = ped->m_pRwClump;
+            gBindPoseCache.hierarchy = hierarchy;
+            gBindPoseCache.nodeCount = hierarchyNodeCount;
+            gBindPoseCache.localTransforms = output.hanimBindLocalTransforms;
+            gBindPoseCache.sourceBones = output.sourceBindBones;
+            gBindPoseCache.directNodeCount = output.hanimBindBoneCount;
+            gBindPoseCache.matchingSkinAtomics = matchingSkinAtomics;
+            gBindPoseCache.conflictingNodes = conflictingBindNodes;
+            gBindPoseCache.valid = true;
         }
     }
-
-    std::size_t matchingSkinAtomics = 0;
-    std::size_t conflictingBindNodes = 0;
-    output.hanimBindPoseValid = BuildNeutralHAnimBindPose(
-        ped,
-        hierarchy,
-        parentByMatrixIndex.data(),
-        nodeTagByMatrixIndex.data(),
-        pedWorldForBind,
-        output,
-        output,
-        &matchingSkinAtomics,
-        &conflictingBindNodes);
     report.bindPoseValid = output.hanimBindPoseValid;
     report.bindPoseDirectNodeCount = output.hanimBindBoneCount;
-    (void)matchingSkinAtomics;
-    (void)conflictingBindNodes;
     return true;
 }
 
