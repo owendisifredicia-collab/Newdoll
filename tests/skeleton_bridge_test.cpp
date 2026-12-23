@@ -389,6 +389,23 @@ int main() {
     invalidParent.position.x = std::numeric_limits<float>::quiet_NaN();
     assert(!WorldToLocalTransform(childWorld, invalidParent, childLocal));
 
+    ActiveRagdollController contactDiagnosticController = boundController;
+    ControllerSettings contactDiagnosticSettings{};
+    contactDiagnosticSettings.gravity = {0.0f, 0.0f, 0.0f};
+    contactDiagnosticSettings.groundCollision = false;
+    contactDiagnosticSettings.bodyCollision = true;
+    contactDiagnosticSettings.muscleMotors = false;
+    contactDiagnosticController.SetSettings(contactDiagnosticSettings);
+    StepStats contactStats{};
+    assert(contactDiagnosticController.Step(kFixedStep, &contactStats));
+    assert(contactStats.finite);
+    assert(contactStats.bodyPairsTested == 190);
+    assert(std::isfinite(contactStats.maxJointAnchorError));
+    assert(std::isfinite(contactStats.maxBodyPenetration));
+    assert(contactStats.worstJointIndex <= kJointCount);
+    assert(contactStats.worstBodyPartA <= kPartCount);
+    assert(contactStats.worstBodyPartB <= kPartCount);
+
     std::cout << "Newdoll skeleton bridge tests passed: 19 tags mapped to 21 controller parts.\n";
     return 0;
 }
