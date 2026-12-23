@@ -69,6 +69,17 @@ bool ActivatePlayerRagdoll(const newdoll::SkeletonPose& pose)
 {
     if (!gPlayerPhysicsReady || !pose.valid || gPlayerRagdollActive) return false;
 
+    // The shadow controller follows animation approximately. Recalibrate the
+    // reduced physics skeleton against the exact current animation pose at
+    // ownership handoff so the first physics-owned frame cannot reshape CJ.
+    newdoll::GtaSaRagdollPoseCalibration handoffCalibration{};
+    if (!newdoll::CalibrateGtaSaRagdollPose(
+            pose, gPlayerPhysicsController, handoffCalibration)) {
+        LogBoth("ERROR: Ragdoll handoff calibration failed; animation ownership retained.");
+        return false;
+    }
+    gPlayerRagdollCalibration = handoffCalibration;
+
     auto settings = gPlayerPhysicsController.Settings();
     settings.gravity = {0.0f, 0.0f, -9.81f};
     settings.groundHeight = std::min(
@@ -90,7 +101,7 @@ bool ActivatePlayerRagdoll(const newdoll::SkeletonPose& pose)
 
     gPlayerRagdollActive = true;
     gRagdollWriteBackLogged = false;
-    LogBoth("ACTIVE RAGDOLL ENGAGED: gravity=%.2f, ground=%.3f, 21 parts, 20 joints; HAnim write-back armed.", settings.gravity.z, settings.groundHeight);
+    LogBoth("ACTIVE RAGDOLL ENGAGED: gravity=%.2f, ground=%.3f, 21 parts, 20 joints, 24 mapped HAnim bones; handoff rest pose calibrated.", settings.gravity.z, settings.groundHeight);
     return true;
 }
 
