@@ -167,6 +167,66 @@ int main() {
     assert(twoHopStats.bodyPairsTested == 0);
     assert(twoHopStats.bodyContacts == 0);
 
+    // Pose-position servo should pull a segment back toward its current
+    // animation target without directly teleporting the body transform.
+    ActiveRagdollController positionMotor;
+    disableAllParts(positionMotor);
+    ControllerSettings motorSettings{};
+    motorSettings.gravity = {0.0f, 0.0f, 0.0f};
+    motorSettings.groundCollision = false;
+    motorSettings.bodyCollision = false;
+    motorSettings.muscleMotors = true;
+    motorSettings.linearDamping = 0.0f;
+    motorSettings.angularDamping = 0.0f;
+    positionMotor.SetSettings(motorSettings);
+    BodyPart trackedBody = sphereA;
+    trackedBody.transform.position = {0.0f, 0.0f, 1.0f};
+    assert(positionMotor.SetPart(0, trackedBody));
+    assert(positionMotor.SetPartTargetPosition(
+        0, {0.5f, 0.0f, 1.0f}, kFixedStep));
+    StepStats positionStats{};
+    for (int i = 0; i < 60; ++i) {
+        assert(positionMotor.Step(kFixedStep, &positionStats));
+    }
+    assert(positionMotor.Part(0).transform.position.x > 0.30f);
+    assert(positionMotor.Part(0).transform.position.x < 0.55f);
+    assert(positionStats.maxTargetPositionError > 0.0f);
+
+    // Angular PD output is a bounded relative acceleration. The capsule
+    // length participates in inertia, so the shorter/lighter sphere rotates
+    // more than the long capsule while their relative speed remains bounded.
+    ActiveRagdollController angularMotor;
+    disableAllParts(angularMotor);
+    angularMotor.SetSettings(motorSettings);
+    BodyPart angularParent = sphereA;
+    angularParent.mass = 1.0f;
+    angularParent.radius = 0.10f;
+    angularParent.halfLength = 0.0f;
+    BodyPart angularChild = sphereA;
+    angularChild.mass = 3.0f;
+    angularChild.radius = 0.05f;
+    angularChild.halfLength = 0.25f;
+    angularChild.transform.position = {0.5f, 0.0f, 1.0f};
+    assert(angularMotor.SetPart(0, angularParent));
+    assert(angularMotor.SetPart(1, angularChild));
+    JointDefinition angularJoint = angularMotor.Joint(0);
+    angularJoint.parent = 0;
+    angularJoint.child = 1;
+    angularJoint.targetRelativeRotation = {
+        0.0f, 0.0f, std::sin(0.25f), std::cos(0.25f)};
+    angularJoint.stiffness = 36.0f;
+    angularJoint.damping = 12.0f;
+    angularJoint.maxAngularAcceleration = 70.0f;
+    assert(angularMotor.SetJoint(0, angularJoint));
+    StepStats angularStats{};
+    assert(angularMotor.Step(kFixedStep, &angularStats));
+    const float relativeAngularSpeed =
+        angularMotor.Part(1).angularVelocity.z -
+        angularMotor.Part(0).angularVelocity.z;
+    assert(relativeAngularSpeed > 0.29f && relativeAngularSpeed < 0.31f);
+    assert(std::fabs(angularMotor.Part(0).angularVelocity.z) >
+           std::fabs(angularMotor.Part(1).angularVelocity.z));
+
     std::cout << "Newdoll core tests passed: 21 parts, joint anchors, capsule axes, body contacts, finite 60 Hz simulation.\n";
     return 0;
 }
