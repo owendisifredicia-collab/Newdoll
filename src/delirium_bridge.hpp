@@ -23,7 +23,8 @@ bool InitializeDeliriumEngine(const char* amlConfigPath, DeliriumLogFn log);
 void ShutdownDeliriumEngine();
 bool DeliriumEngineAvailable();
 
-bool StartDeliriumRagdoll(CPed* ped, const SkeletonPose& pose);
+bool StartDeliriumRagdoll(CPed* ped, const SkeletonPose& pose, bool followAnimation);
+bool UpdateDeliriumRagdollAnimationPose(const SkeletonPose& pose);
 bool AdvanceDeliriumRagdoll(float frameDeltaSeconds, DeliriumPoseFrame& output);
 bool DeliriumRagdollMatchesPose(const SkeletonPose& pose);
 void StopDeliriumRagdoll();

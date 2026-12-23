@@ -78,13 +78,14 @@ bool ActivatePlayerRagdoll(
 
     if (gUseDeliriumEngine && !gDeliriumFailedForPed &&
         newdoll::DeliriumEngineAvailable() && gPlayerPhysicsPed) {
-        if (newdoll::StartDeliriumRagdoll(gPlayerPhysicsPed, pose)) {
+        if (newdoll::StartDeliriumRagdoll(gPlayerPhysicsPed, pose, keepAnimationMuscles)) {
             gDeliriumRagdollActive = true;
             gPlayerRagdollActive = true;
             gLastDeliriumTick = std::chrono::steady_clock::now();
             gRagdollWriteBackLogged = false;
-            LogBoth("OPEN DELIRIUM++ ACTIVE: native 21-part ragdoll bound to %u GTA SA HAnim nodes; full pose write-back enabled.",
-                static_cast<unsigned>(pose.hanimNodeCount));
+            LogBoth("OPEN DELIRIUM++ ACTIVE: native 21-part ragdoll bound to %u GTA SA HAnim nodes; mode=%s.",
+                static_cast<unsigned>(pose.hanimNodeCount),
+                keepAnimationMuscles ? "living animation follow" : "dead relaxed");
             return true;
         }
         LogBoth("WARNING: Open Delirium++ rejected this HAnim pose; legacy Newdoll controller will be used (native Delirium is NOT active).");
@@ -553,6 +554,7 @@ ON_MOD_LOAD()
                     gLastDeliriumTick = now;
                     newdoll::DeliriumPoseFrame physicsPose{};
                     if (newdoll::DeliriumRagdollMatchesPose(pose) &&
+                        newdoll::UpdateDeliriumRagdollAnimationPose(pose) &&
                         newdoll::AdvanceDeliriumRagdoll(frameDelta, physicsPose) &&
                         newdoll::WriteGtaSaDeliriumPose(
                             ped, pose, physicsPose.matrixIndices.data(), physicsPose.nodeCount,
@@ -575,7 +577,7 @@ ON_MOD_LOAD()
                             ActivatePlayerRagdoll(pose, ped->IsAlive());
                         }
                     }
-                } else if (gPersistentPhysics && gPlayerRagdollActive) {
+                } else if (!gDeliriumRagdollActive && gPersistentPhysics && gPlayerRagdollActive) {
                     if (newdoll::WriteGtaSaRagdollPose(
                             ped, pose, gPlayerPhysicsController, gPlayerRagdollCalibration)) {
                         if (!gRagdollWriteBackLogged) {

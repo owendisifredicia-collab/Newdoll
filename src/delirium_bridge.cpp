@@ -51,6 +51,9 @@ struct DeliriumApi {
     NmAgent* (*agentCreate)(const NmBuild*, const float*, float, float) = nullptr;
     void (*agentDestroy)(NmAgent*) = nullptr;
     std::int32_t (*agentTaskRelax)(NmAgent*, float, float) = nullptr;
+    std::int32_t (*agentHold)(NmAgent*, const char*, float, float, float) = nullptr;
+    std::int32_t (*agentFollow)(NmAgent*, const char*, float) = nullptr;
+    std::int32_t (*messageSendText)(NmAgent*, const NmWorld*, const char*) = nullptr;
     std::int32_t (*agentStep)(NmAgent*, const NmWorld*, float) = nullptr;
     std::int32_t (*rigJoints)(std::int32_t, const std::int32_t*, const float*, std::int32_t*, float*) = nullptr;
     std::int32_t (*rigCheck)(std::int32_t, const std::int32_t*, const float*, const std::int32_t*, char*, std::int32_t) = nullptr;
@@ -58,6 +61,7 @@ struct DeliriumApi {
     void (*rigDestroy)(NmRig*) = nullptr;
     std::int32_t (*rigTake)(const NmRig*, NmAgent*, const float*, const float*, float) = nullptr;
     std::int32_t (*rigPose)(const NmRig*, const NmAgent*, float*) = nullptr;
+    std::int32_t (*rigIncoming)(const NmRig*, NmAgent*, const float*) = nullptr;
 };
 
 struct DeliriumSession {
@@ -80,6 +84,7 @@ struct DeliriumSession {
     float diagnosticMinDelta = 0.0f;
     float diagnosticMaxDelta = 0.0f;
     float fixedStepAccumulator = 0.0f;
+    bool animationFollow = false;
     bool active = false;
 };
 
@@ -129,6 +134,9 @@ bool BindApi() {
     NM_BIND(agentCreate, "nm_agent_create")
     NM_BIND(agentDestroy, "nm_agent_destroy")
     NM_BIND(agentTaskRelax, "nm_agent_task_relax")
+    NM_BIND(agentHold, "nm_agent_hold")
+    NM_BIND(agentFollow, "nm_agent_follow")
+    NM_BIND(messageSendText, "nm_msg_send_text")
     NM_BIND(agentStep, "nm_agent_step")
     NM_BIND(rigJoints, "nm_rig_joints")
     NM_BIND(rigCheck, "nm_rig_check")
@@ -136,6 +144,7 @@ bool BindApi() {
     NM_BIND(rigDestroy, "nm_rig_destroy")
     NM_BIND(rigTake, "nm_rig_take")
     NM_BIND(rigPose, "nm_rig_pose")
+    NM_BIND(rigIncoming, "nm_rig_incoming")
 #undef NM_BIND
     return true;
 }
@@ -567,7 +576,7 @@ bool DeliriumEngineAvailable() {
     return gApi.handle != nullptr;
 }
 
-bool StartDeliriumRagdoll(CPed*, const SkeletonPose& pose) {
+bool StartDeliriumRagdoll(CPed*, const SkeletonPose& pose, bool followAnimation) {
     if (!gApi.handle || gSession.active) return false;
     DestroySession();
 
@@ -671,16 +680,60 @@ bool StartDeliriumRagdoll(CPed*, const SkeletonPose& pose) {
         DestroySession();
         return false;
     }
-    if (gApi.agentTaskRelax(gSession.agent, -1.0f, -1.0f) < 0) {
-        Log(LastError("nm_agent_task_relax failed"));
-        DestroySession();
-        return false;
+    if (followAnimation) {
+        // A living/test ped must NOT receive nm_agent_task_relax: that task is
+        // Delirium's limp/lying state, intended for knock-outs and deaths.
+        // Mirror the upstream Unity adapter: balance the body, feed the live
+        // animation each frame, and let NM's follow/hold drives keep its gait.
+        if (gApi.agentHold(gSession.agent, "fb", 14.0f, 1.0f, 1.0f) < 0) {
+            Log(LastError("nm_agent_hold(fb) failed for living active ragdoll"));
+            DestroySession();
+            return false;
+        }
+        if (gApi.agentFollow(gSession.agent, "fb", 1.0f) < 0) {
+            Log(LastError("nm_agent_follow(fb) failed for living active ragdoll"));
+            DestroySession();
+            return false;
+        }
+        if (gApi.messageSendText(gSession.agent, gSession.world, "bodyBalance start=true") < 0) {
+            Log(LastError("bodyBalance start failed for living active ragdoll"));
+            DestroySession();
+            return false;
+        }
+        gSession.animationFollow = true;
+        Log("Delirium living mode: bodyBalance + full-body follow/hold enabled; live GTA animation will feed the native rig each callback.");
+    } else {
+        // Dead peds intentionally become limp. Relax belongs only to this path.
+        if (gApi.agentTaskRelax(gSession.agent, -1.0f, -1.0f) < 0) {
+            Log(LastError("nm_agent_task_relax failed for dead ragdoll"));
+            DestroySession();
+            return false;
+        }
+        gSession.animationFollow = false;
     }
 
     gSession.active = true;
     Log("Delirium ragdoll engaged: full HAnim hierarchy=" + std::to_string(nodeCount) +
         ", 21 physics parts, 20 articulated joints, measured scale=" +
-        std::to_string(gSession.metresPerGameUnit) + " m/game-unit; 60 Hz fixed-step; flat local floor only.");
+        std::to_string(gSession.metresPerGameUnit) + " m/game-unit; 60 Hz fixed-step; flat local floor only; mode=" +
+        std::string(followAnimation ? "living-animation-follow" : "dead-relaxed") + ".");
+    return true;
+}
+
+bool UpdateDeliriumRagdollAnimationPose(const SkeletonPose& pose) {
+    if (!gSession.active || !gSession.agent || !gSession.rig) return false;
+    if (!gSession.animationFollow) return true;
+
+    std::vector<float> currentFrames;
+    std::string error;
+    if (!BuildCurrentRigFrames(pose, gSession, currentFrames, error)) {
+        Log("Delirium incoming animation pose rejected: " + error);
+        return false;
+    }
+    if (gApi.rigIncoming(gSession.rig, gSession.agent, currentFrames.data()) < 0) {
+        Log(LastError("nm_rig_incoming failed for current GTA animation"));
+        return false;
+    }
     return true;
 }
 
