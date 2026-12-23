@@ -457,8 +457,11 @@ bool BuildRagdollBoneBaseTransforms(
         return IsValidTransform(bones[boneIndex]);
     };
 
+    // GTA tag order: pelvis1, pelvis, spine1, upper torso, neck, head;
+    // right arm (wrist + hand), left arm (wrist + hand), then both legs
+    // (ankle + foot). Terminal hand/foot transforms use the matching sphere.
     if (!setJointBone(1, 6, 7)  ||
-        !setJointBone(2, 8, 8)  ||
+        !setJointBone(2, 7, 8)  ||
         !setJointBone(3, 10, 10) ||
         !setJointBone(4, 11, 11)) {
         return false;
@@ -468,20 +471,37 @@ bool BuildRagdollBoneBaseTransforms(
     if (!setJointBone(6, 16, 17) ||
         !setJointBone(7, 17, 18) ||
         !setJointBone(8, 18, 19) ||
-        !setJointBone(9, 19, 20) ||
-        !setJointBone(10, 12, 13) ||
-        !setJointBone(11, 13, 14) ||
-        !setJointBone(12, 14, 15) ||
-        !setJointBone(13, 15, 16) ||
-        !setJointBone(14, 0, 1)  ||
-        !setJointBone(15, 1, 2)  ||
-        !setJointBone(16, 2, 3)  ||
-        !setJointBone(17, 3, 4)  ||
-        !setJointBone(18, 4, 5)  ||
-        !setJointBone(19, 5, 6)) {
+        !setJointBone(9, 19, 20)) {
         return false;
     }
-    return IsValidTransform(bones[0]);
+    bones[10] = controller.Part(20).transform;
+
+    if (!setJointBone(11, 12, 13) ||
+        !setJointBone(12, 13, 14) ||
+        !setJointBone(13, 14, 15) ||
+        !setJointBone(14, 15, 16)) {
+        return false;
+    }
+    bones[15] = controller.Part(16).transform;
+
+    if (!setJointBone(16, 0, 1) ||
+        !setJointBone(17, 1, 2) ||
+        !setJointBone(18, 2, 3)) {
+        return false;
+    }
+    bones[19] = controller.Part(3).transform;
+
+    if (!setJointBone(20, 3, 4) ||
+        !setJointBone(21, 4, 5) ||
+        !setJointBone(22, 5, 6)) {
+        return false;
+    }
+    bones[23] = controller.Part(6).transform;
+
+    for (const Transform& bone : bones) {
+        if (!IsValidTransform(bone)) return false;
+    }
+    return true;
 }
 
 struct BodyGeometryProfile {
