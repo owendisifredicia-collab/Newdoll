@@ -399,9 +399,9 @@ int main() {
     StepStats contactStats{};
     assert(contactDiagnosticController.Step(kFixedStep, &contactStats));
     assert(contactStats.finite);
-    // 210 total pairs - 20 directly jointed pairs - 23 pairs that share
-    // one intervening joint = 167 non-local collision pairs.
-    assert(contactStats.bodyPairsTested == 167);
+    // 167 non-local collision pairs are tested in each of three
+    // coupled constraint passes per fixed step.
+    assert(contactStats.bodyPairsTested == 501);
     assert(std::isfinite(contactStats.maxJointAnchorError));
     assert(std::isfinite(contactStats.maxBodyPenetration));
     assert(contactStats.worstJointIndex <= kJointCount);
