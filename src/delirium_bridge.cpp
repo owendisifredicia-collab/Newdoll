@@ -25,6 +25,9 @@ struct NmRig;
 struct DeliriumApi {
     void* handle = nullptr;
     std::int32_t (*version)() = nullptr;
+    std::int32_t (*coreVersion)() = nullptr;
+    std::int32_t (*numberSchema)() = nullptr;
+    std::int32_t (*numbersAreProvisional)() = nullptr;
     std::int32_t (*lastError)(char*, std::int32_t) = nullptr;
     std::int32_t (*unlockOwn)(const char*) = nullptr;
     std::int32_t (*ownCharacter)(char*, std::int32_t) = nullptr;
@@ -59,6 +62,7 @@ struct DeliriumSession {
     std::vector<std::int32_t> nodeTags;
     std::vector<std::int32_t> partMap;
     std::vector<float> restFrames;
+    std::vector<float> restPositions;
     std::array<float, kMaxHAnimNodes * 4 + 3> poseOutput{};
     float metresPerGameUnit = 1.0f;
     float accumulator = 0.0f;
@@ -94,6 +98,9 @@ bool BindSymbol(T& target, const char* name) {
 bool BindApi() {
 #define NM_BIND(field, symbol) if (!BindSymbol(gApi.field, symbol)) { Log(std::string("Delirium SDK missing export: ") + symbol); return false; }
     NM_BIND(version, "nm_version")
+    NM_BIND(coreVersion, "nm_core_version")
+    NM_BIND(numberSchema, "nm_number_schema")
+    NM_BIND(numbersAreProvisional, "nm_numbers_are_provisional")
     NM_BIND(lastError, "nm_last_error")
     NM_BIND(unlockOwn, "nm_unlock_own")
     NM_BIND(ownCharacter, "nm_own_character")
@@ -282,6 +289,7 @@ bool BuildOrderedSkeleton(const SkeletonPose& pose, DeliriumSession& session, st
     session.nodeTags.resize(count);
     session.partMap.resize(count);
     session.restFrames.assign(count * 7, 0.0f);
+    session.restPositions.assign(count * 3, 0.0f);
     std::vector<Transform> worldTransforms(count);
 
     for (std::size_t rigIndex = 0; rigIndex < count; ++rigIndex) {
@@ -338,6 +346,10 @@ bool BuildOrderedSkeleton(const SkeletonPose& pose, DeliriumSession& session, st
         session.restFrames[i+0] *= session.metresPerGameUnit;
         session.restFrames[i+1] *= session.metresPerGameUnit;
         session.restFrames[i+2] *= session.metresPerGameUnit;
+        const std::size_t positionIndex = (i / 7) * 3;
+        session.restPositions[positionIndex+0] = session.restFrames[i+0];
+        session.restPositions[positionIndex+1] = session.restFrames[i+1];
+        session.restPositions[positionIndex+2] = session.restFrames[i+2];
     }
     return true;
 }
@@ -362,8 +374,12 @@ bool InitializeDeliriumEngine(const char* amlConfigPath, DeliriumLogFn log) {
         return false;
     }
     const std::int32_t version = gApi.version();
-    if (version != 90300) {
-        Log("Delirium SDK version mismatch: expected 0.9.3 (90300), got " + std::to_string(version));
+    const std::int32_t coreVersion = gApi.coreVersion();
+    const std::int32_t numberSchema = gApi.numberSchema();
+    if (version != 100 || coreVersion != 903 || numberSchema != 1107) {
+        Log("Delirium SDK ABI mismatch: expected api=100 core=903 schema=1107, got api=" +
+            std::to_string(version) + " core=" + std::to_string(coreVersion) +
+            " schema=" + std::to_string(numberSchema));
         dlclose(gApi.handle);
         gApi = {};
         return false;
@@ -394,8 +410,15 @@ bool InitializeDeliriumEngine(const char* amlConfigPath, DeliriumLogFn log) {
         return false;
     }
 
-    Log("Delirium SDK 0.9.3 loaded from " + gLibraryPath +
-        "; no-game profile initialized; provisional number mode; missing slots=" + std::to_string(missing) +
+    const std::int32_t provisional = gApi.numbersAreProvisional();
+    if (provisional != 1) {
+        Log("Delirium no-game initializer did not activate provisional numbers; refusing to create agents.");
+        dlclose(gApi.handle);
+        gApi = {};
+        return false;
+    }
+    Log("Delirium SDK core 0.9.3 loaded from " + gLibraryPath +
+        "; no-game profile initialized; provisional number mode confirmed; missing slots=" + std::to_string(missing) +
         "; character bytes=" + std::to_string(written));
     return true;
 }
@@ -431,7 +454,7 @@ bool StartDeliriumRagdoll(CPed*, const SkeletonPose& pose) {
 
     std::array<float, 63> joints{};
     if (gApi.rigJoints(nodeCount, gSession.parentByRigIndex.data(),
-            gSession.restFrames.data(), gSession.partMap.data(), joints.data()) < 0) {
+            gSession.restPositions.data(), gSession.partMap.data(), joints.data()) < 0) {
         Log(LastError("nm_rig_joints rejected GTA SA skeleton"));
         DestroySession();
         return false;
@@ -439,7 +462,7 @@ bool StartDeliriumRagdoll(CPed*, const SkeletonPose& pose) {
 
     std::array<char, 2048> rigDiagnostics{};
     const std::int32_t diagnosticCount = gApi.rigCheck(nodeCount,
-        gSession.parentByRigIndex.data(), gSession.restFrames.data(),
+        gSession.parentByRigIndex.data(), gSession.restPositions.data(),
         gSession.partMap.data(), rigDiagnostics.data(),
         static_cast<std::int32_t>(rigDiagnostics.size()));
     if (diagnosticCount < 0 || HasCriticalRigDiagnostic(rigDiagnostics.data())) {
@@ -507,7 +530,6 @@ bool StartDeliriumRagdoll(CPed*, const SkeletonPose& pose) {
         return false;
     }
 
-    gSession.accumulator = 0.0f;
     gSession.active = true;
     Log("Delirium ragdoll engaged: full HAnim hierarchy=" + std::to_string(nodeCount) +
         ", 21 physics parts, 20 articulated joints, measured scale=" +
@@ -520,17 +542,13 @@ bool AdvanceDeliriumRagdoll(float frameDeltaSeconds, DeliriumPoseFrame& output) 
     if (!gSession.active || !gSession.agent || !gSession.rig || !gSession.world ||
         !std::isfinite(frameDeltaSeconds) || frameDeltaSeconds < 0.0f) return false;
 
-    gSession.accumulator += std::min(frameDeltaSeconds, 0.20f);
-    const float maxAccumulated = 8.0f / 60.0f;
-    gSession.accumulator = std::min(gSession.accumulator, maxAccumulated);
-    std::uint32_t steps = 0;
-    while (gSession.accumulator + 1.0e-6f >= (1.0f/60.0f) && steps < 8) {
-        if (gApi.agentStep(gSession.agent, gSession.world, 1.0f/60.0f) < 0) {
-            Log(LastError("Delirium physics step failed"));
-            return false;
-        }
-        gSession.accumulator -= 1.0f/60.0f;
-        ++steps;
+    // Upstream's LEAD-mode contract explicitly recommends one fixed 1/60 s
+    // step per host frame. Wall-clock dt around 1/60 creates alternating
+    // zero/two-step frames and visible stutter, so do not feed render dt here.
+    (void)frameDeltaSeconds;
+    if (gApi.agentStep(gSession.agent, gSession.world, 1.0f/60.0f) < 0) {
+        Log(LastError("Delirium physics step failed"));
+        return false;
     }
 
     const std::int32_t hipsIndex = gApi.rigPose(gSession.rig, gSession.agent, gSession.poseOutput.data());
