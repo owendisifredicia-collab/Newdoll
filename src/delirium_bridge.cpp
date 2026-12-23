@@ -1154,6 +1154,18 @@ bool AdvanceDeliriumRagdoll(float frameDeltaSeconds, DeliriumPoseFrame& output) 
     return IsFinite(output.hipsPositionMetres);
 }
 
+bool UpdateDeliriumRagdollWorld(CPed* ped, const SkeletonPose& pose) {
+    if (!gSession.active || !ped || !pose.valid) return false;
+    if (!gApi.worldSetMesh) return true;
+#if defined(__ANDROID__)
+    // Collision sampling is deliberately best-effort: a missed/invalid sample
+    // keeps the previous mesh (or the lower safety floor) and never tears down
+    // a functioning native ragdoll.
+    (void)UpdateTerrainPatch(ped, false);
+#endif
+    return true;
+}
+
 bool DeliriumRagdollMatchesPose(const SkeletonPose& pose) {
     if (!gSession.active || !pose.valid || pose.hanimNodeCount != gSession.matrixIndices.size()) return false;
     for (std::size_t rigIndex = 0; rigIndex < gSession.matrixIndices.size(); ++rigIndex) {
