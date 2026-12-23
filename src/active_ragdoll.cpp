@@ -414,9 +414,14 @@ void ActiveRagdollController::FixedStep(StepStats& stats) {
         const float targetError = Length(Sub(targetPositions_[i], parts_[i].transform.position));
         const float interpolationError = Length(
             Sub(targetGoalPositions_[i], targetPositions_[i]));
-        stats.maxTargetPositionError = std::max(stats.maxTargetPositionError, targetError);
-        stats.maxTargetInterpolationError = std::max(
-            stats.maxTargetInterpolationError, interpolationError);
+        if (targetError > stats.maxTargetPositionError) {
+            stats.maxTargetPositionError = targetError;
+            stats.worstTargetPositionPartIndex = static_cast<std::uint32_t>(i);
+        }
+        if (interpolationError > stats.maxTargetInterpolationError) {
+            stats.maxTargetInterpolationError = interpolationError;
+            stats.worstTargetInterpolationPartIndex = static_cast<std::uint32_t>(i);
+        }
     }
     if (settings_.bodyCollision) MeasureBodyContactResidual(stats);
 }
@@ -465,8 +470,10 @@ void ActiveRagdollController::ApplyPositionMuscles(StepStats& stats) {
             Mul(positionError, settings_.positionMuscleStiffness),
             Mul(velocityError, settings_.positionMuscleDamping));
         const float requestedAcceleration = Length(acceleration);
-        stats.maxRequestedPositionAcceleration = std::max(
-            stats.maxRequestedPositionAcceleration, requestedAcceleration);
+        if (requestedAcceleration > stats.maxRequestedPositionAcceleration) {
+            stats.maxRequestedPositionAcceleration = requestedAcceleration;
+            stats.worstPositionAccelerationPartIndex = static_cast<std::uint32_t>(i);
+        }
         if (requestedAcceleration > settings_.maxPositionAcceleration) {
             ++stats.positionAccelerationClampEvents;
         }

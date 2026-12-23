@@ -64,9 +64,9 @@ struct ControllerSettings {
     float linearDamping = 0.025f;
     float angularDamping = 0.04f;
     // Animation-pose translation servo, critically damped at the defaults.
-    float positionMuscleStiffness = 144.0f;
-    float positionMuscleDamping = 24.0f;
-    float maxPositionAcceleration = 300.0f;
+    float positionMuscleStiffness = 36.0f;
+    float positionMuscleDamping = 12.0f;
+    float maxPositionAcceleration = 90.0f;
     float maxFrameDelta = 0.10f;
     std::uint32_t maxSubsteps = 8;
     bool groundCollision = true;
@@ -92,6 +92,9 @@ struct StepStats {
     float maxTargetInterpolationError = 0.0f;
     float maxRequestedTargetSpeed = 0.0f;
     float maxRequestedPositionAcceleration = 0.0f;
+    std::uint32_t worstTargetPositionPartIndex = static_cast<std::uint32_t>(kPartCount);
+    std::uint32_t worstTargetInterpolationPartIndex = static_cast<std::uint32_t>(kPartCount);
+    std::uint32_t worstPositionAccelerationPartIndex = static_cast<std::uint32_t>(kPartCount);
     std::uint32_t targetSpeedClampEvents = 0;
     std::uint32_t positionAccelerationClampEvents = 0;
     bool finite = true;

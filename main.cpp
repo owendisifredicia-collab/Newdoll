@@ -50,6 +50,9 @@ float gPhysicsMaxTargetPositionError = 0.0f;
 float gPhysicsMaxTargetInterpolationError = 0.0f;
 float gPhysicsMaxRequestedTargetSpeed = 0.0f;
 float gPhysicsMaxRequestedPositionAcceleration = 0.0f;
+std::uint32_t gPhysicsWorstTargetPart = static_cast<std::uint32_t>(newdoll::kPartCount);
+std::uint32_t gPhysicsWorstInterpolationPart = static_cast<std::uint32_t>(newdoll::kPartCount);
+std::uint32_t gPhysicsWorstAccelerationPart = static_cast<std::uint32_t>(newdoll::kPartCount);
 std::uint32_t gPhysicsTargetSpeedClampEvents = 0;
 std::uint32_t gPhysicsPositionAccelerationClampEvents = 0;
 float gPhysicsMaxPartShift = 0.0f;
@@ -76,6 +79,9 @@ void ResetPhysicsSummary()
     gPhysicsMaxTargetInterpolationError = 0.0f;
     gPhysicsMaxRequestedTargetSpeed = 0.0f;
     gPhysicsMaxRequestedPositionAcceleration = 0.0f;
+    gPhysicsWorstTargetPart = static_cast<std::uint32_t>(newdoll::kPartCount);
+    gPhysicsWorstInterpolationPart = static_cast<std::uint32_t>(newdoll::kPartCount);
+    gPhysicsWorstAccelerationPart = static_cast<std::uint32_t>(newdoll::kPartCount);
     gPhysicsTargetSpeedClampEvents = 0;
     gPhysicsPositionAccelerationClampEvents = 0;
     gPhysicsMaxPartShift = 0.0f;
@@ -197,14 +203,20 @@ bool AdvancePersistentPlayerPhysics(
         gPhysicsResidualPartA = stats.residualBodyPartA;
         gPhysicsResidualPartB = stats.residualBodyPartB;
     }
-    gPhysicsMaxTargetPositionError = std::max(
-        gPhysicsMaxTargetPositionError, stats.maxTargetPositionError);
-    gPhysicsMaxTargetInterpolationError = std::max(
-        gPhysicsMaxTargetInterpolationError, stats.maxTargetInterpolationError);
+    if (stats.maxTargetPositionError > gPhysicsMaxTargetPositionError) {
+        gPhysicsMaxTargetPositionError = stats.maxTargetPositionError;
+        gPhysicsWorstTargetPart = stats.worstTargetPositionPartIndex;
+    }
+    if (stats.maxTargetInterpolationError > gPhysicsMaxTargetInterpolationError) {
+        gPhysicsMaxTargetInterpolationError = stats.maxTargetInterpolationError;
+        gPhysicsWorstInterpolationPart = stats.worstTargetInterpolationPartIndex;
+    }
     gPhysicsMaxRequestedTargetSpeed = std::max(
         gPhysicsMaxRequestedTargetSpeed, stats.maxRequestedTargetSpeed);
-    gPhysicsMaxRequestedPositionAcceleration = std::max(
-        gPhysicsMaxRequestedPositionAcceleration, stats.maxRequestedPositionAcceleration);
+    if (stats.maxRequestedPositionAcceleration > gPhysicsMaxRequestedPositionAcceleration) {
+        gPhysicsMaxRequestedPositionAcceleration = stats.maxRequestedPositionAcceleration;
+        gPhysicsWorstAccelerationPart = stats.worstPositionAccelerationPartIndex;
+    }
     gPhysicsTargetSpeedClampEvents += stats.targetSpeedClampEvents;
     gPhysicsPositionAccelerationClampEvents += stats.positionAccelerationClampEvents;
     gPhysicsMaxPartShift = std::max(gPhysicsMaxPartShift, maxPartShift);
@@ -212,7 +224,7 @@ bool AdvancePersistentPlayerPhysics(
 
     if (gPhysicsFrameCount >= 120) {
         LogBoth(
-            "Persistent physics summary: frames=%u substeps=%u testedPairs=%u contacts=%u clampedAnchors=%u worstJoint=%u maxJointError=%.5f gu worstBodyPair=%u-%u peakPenetration=%.5f gu residualBodyPair=%u-%u residualPenetration=%.5f gu maxTargetPositionError=%.5f gu maxTargetInterpolationError=%.5f gu maxRequestedTargetSpeed=%.2f gu targetSpeedClampEvents=%u maxRequestedPositionAcceleration=%.2f gu/s2 positionAccelerationClampEvents=%u maxPartShift=%.5f gu avgFrameDelta=%.5f finite=1 controllerRetained=1 matrixWriteBack=0.",
+            "Persistent physics summary: frames=%u substeps=%u testedPairs=%u contacts=%u clampedAnchors=%u worstJoint=%u maxJointError=%.5f gu worstBodyPair=%u-%u peakPenetration=%.5f gu residualBodyPair=%u-%u residualPenetration=%.5f gu maxTargetPositionError=%.5f gu worstTargetPart=%u:%s maxTargetInterpolationError=%.5f gu worstInterpolationPart=%u:%s maxRequestedTargetSpeed=%.2f gu targetSpeedClampEvents=%u maxRequestedPositionAcceleration=%.2f gu/s2 worstAccelerationPart=%u:%s positionAccelerationClampEvents=%u maxPartShift=%.5f gu avgFrameDelta=%.5f finite=1 controllerRetained=1 matrixWriteBack=0.",
             static_cast<unsigned>(gPhysicsFrameCount),
             static_cast<unsigned>(gPhysicsSubsteps),
             static_cast<unsigned>(gPhysicsPairsTested),
@@ -227,10 +239,19 @@ bool AdvancePersistentPlayerPhysics(
             static_cast<unsigned>(gPhysicsResidualPartB),
             gPhysicsMaxResidualPenetration,
             gPhysicsMaxTargetPositionError,
+            static_cast<unsigned>(gPhysicsWorstTargetPart),
+            gPhysicsWorstTargetPart < newdoll::kPartCount
+                ? newdoll::PartName(gPhysicsWorstTargetPart) : "none",
             gPhysicsMaxTargetInterpolationError,
+            static_cast<unsigned>(gPhysicsWorstInterpolationPart),
+            gPhysicsWorstInterpolationPart < newdoll::kPartCount
+                ? newdoll::PartName(gPhysicsWorstInterpolationPart) : "none",
             gPhysicsMaxRequestedTargetSpeed,
             static_cast<unsigned>(gPhysicsTargetSpeedClampEvents),
             gPhysicsMaxRequestedPositionAcceleration,
+            static_cast<unsigned>(gPhysicsWorstAccelerationPart),
+            gPhysicsWorstAccelerationPart < newdoll::kPartCount
+                ? newdoll::PartName(gPhysicsWorstAccelerationPart) : "none",
             static_cast<unsigned>(gPhysicsPositionAccelerationClampEvents),
             gPhysicsMaxPartShift,
             gPhysicsTotalDelta / static_cast<float>(gPhysicsFrameCount)
