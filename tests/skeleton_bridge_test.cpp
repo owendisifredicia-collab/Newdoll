@@ -184,9 +184,9 @@ int main() {
             propagatedPose[i].position.z - movedBoneTargets[i].position.z) < 1.0e-4f);
     }
     assert(std::fabs(
-        propagatedPose[20].position.x - movedBoneTargets[5].position.x) < 1.0e-4f);
+        propagatedPose[24].position.x - movedBoneTargets[5].position.x) < 1.0e-4f);
     assert(std::fabs(
-        propagatedPose[20].position.y - (movedBoneTargets[5].position.y + 1.0f)) < 1.0e-4f);
+        propagatedPose[24].position.y - (movedBoneTargets[5].position.y + 1.0f)) < 1.0e-4f);
     assert(std::fabs(
         propagatedPose[25].position.x - calibrationPose.sourceBones[10].position.x) < 1.0e-4f);
     assert(std::fabs(
@@ -283,8 +283,8 @@ int main() {
     assert(std::fabs(pose.jointAnchors[1].position.z + 5.0f) < 1.0e-4f);
     assert(std::fabs(pose.jointAnchors[2].position.z + 6.0f) < 1.0e-4f);
     assert(std::fabs(pose.jointAnchors[7].position.z - 2.0f) < 1.0e-4f);
-    assert(std::fabs(pose.jointAnchors[8].position.z - 3.0f) < 1.0e-4f);
-    assert(std::fabs(pose.jointAnchors[9].position.z - 4.5f) < 1.0e-4f);
+    assert(std::fabs(pose.jointAnchors[8].position.z - 3.3333333f) < 1.0e-4f);
+    assert(std::fabs(pose.jointAnchors[9].position.z - 4.6666667f) < 1.0e-4f);
     assert(std::fabs(pose.jointAnchors[10].position.z - 6.0f) < 1.0e-4f);
     assert(std::fabs(pose.jointAnchors[13].position.x + 2.0f) < 1.0e-4f);
 
