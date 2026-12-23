@@ -137,6 +137,46 @@ int main() {
         assert(std::fabs(std::fabs(rotationDot) - 1.0f) < 1.0e-4f);
     }
 
+    // The controller can drift slightly from the live animation during
+    // shadow simulation. Recalibrate at handoff and verify that the very
+    // first physics-owned pose still reproduces that current animation pose.
+    ActiveRagdollController handoffController = boundController;
+    handoffController.MutablePart(10).transform.position.z += 0.025f;
+    handoffController.MutablePart(10).transform.rotation = {
+        0.0436194f, 0.0f, 0.0f, 0.9990482f
+    };
+    handoffController.MutablePart(12).transform.position.y += 0.015f;
+    handoffController.MutablePart(16).transform.position.x -= 0.012f;
+    handoffController.MutablePart(20).transform.position.x += 0.012f;
+    handoffController.MutablePart(3).transform.position.y += 0.010f;
+
+    SkeletonPose handoffPose = calibrationPose;
+    handoffPose.sourceBones[4].position.y += 0.020f; // neck
+    handoffPose.sourceBones[5].position.y += 0.030f; // head
+    handoffPose.sourceBones[10].position.x += 0.015f; // right hand
+    handoffPose.sourceBones[15].position.x -= 0.015f; // left hand
+    GtaSaRagdollPoseCalibration handoffCalibration{};
+    assert(CalibrateGtaSaRagdollPose(
+        handoffPose, handoffController, handoffCalibration));
+    std::array<Transform, kGtaSaBoneCount> handoffReconstruction{};
+    assert(BuildGtaSaRagdollPose(
+        handoffController, handoffCalibration, handoffReconstruction));
+    for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
+        const Transform& original = handoffPose.sourceBones[i];
+        const Transform& reconstructed = handoffReconstruction[i];
+        assert(std::sqrt(
+            (original.position.x-reconstructed.position.x)*(original.position.x-reconstructed.position.x) +
+            (original.position.y-reconstructed.position.y)*(original.position.y-reconstructed.position.y) +
+            (original.position.z-reconstructed.position.z)*(original.position.z-reconstructed.position.z)
+        ) < 1.0e-4f);
+        const float dot =
+            original.rotation.x*reconstructed.rotation.x +
+            original.rotation.y*reconstructed.rotation.y +
+            original.rotation.z*reconstructed.rotation.z +
+            original.rotation.w*reconstructed.rotation.w;
+        assert(std::fabs(std::fabs(dot)-1.0f) < 1.0e-4f);
+    }
+
     // Rebuild a complete hierarchy: the two extra nodes model head and
     // hand children that are not direct physics proxies. They must follow
     // their moved parents using their captured local transforms.
