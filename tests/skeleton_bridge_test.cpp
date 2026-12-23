@@ -399,11 +399,13 @@ int main() {
     StepStats contactStats{};
     assert(contactDiagnosticController.Step(kFixedStep, &contactStats));
     assert(contactStats.finite);
-    // 167 non-local collision pairs are tested in each of three
-    // coupled constraint passes per fixed step.
-    assert(contactStats.bodyPairsTested == 501);
+    // The 166 non-local pairs exclude the intentional Spine2/Head proxy
+    // overlap; each is checked in three coupled constraint passes.
+    assert(contactStats.bodyPairsTested == 498);
     assert(std::isfinite(contactStats.maxJointAnchorError));
     assert(std::isfinite(contactStats.maxBodyPenetration));
+    assert(std::isfinite(contactStats.maxResidualBodyPenetration));
+    assert(std::isfinite(contactStats.maxTargetPositionError));
     assert(contactStats.worstJointIndex <= kJointCount);
     assert(contactStats.worstBodyPartA <= kPartCount);
     assert(contactStats.worstBodyPartB <= kPartCount);
