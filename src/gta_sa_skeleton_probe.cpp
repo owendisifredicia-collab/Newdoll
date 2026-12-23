@@ -429,12 +429,68 @@ bool CaptureGtaSaSkeletonPose(
         report.hasBoneOrientationDiagnostics = allRootOrientationsValid;
     }
 
-    // Object-space pose only. No entity matrix, physics state, animation flags,
-    // ped fields, frame matrices, or HAnim matrices are modified here.
+    // Build the object-space pose first, then retain the current-frame local
+    // transform of every HAnim node. Unmapped descendants (jaw/eyes/hands/
+    // feet/fingers) must follow a moved parent instead of staying in the
+    // previous animation pose.
     if (!BuildSkeletonPose(source, output)) {
         RecordFailure(report, SkeletonProbeFailure::SkeletonBridgeRejected);
         return false;
     }
+    if (hierarchyNodeCount > kMaxHAnimNodes) {
+        RecordFailure(report, SkeletonProbeFailure::InvalidHierarchy);
+        return false;
+    }
+
+    std::array<Transform, kMaxHAnimNodes> nodePedLocal{};
+    for (std::size_t index = 0; index < hierarchyNodeCount; ++index) {
+        Transform matrixTransform{};
+        SkeletonProbeFailure matrixFailure = SkeletonProbeFailure::None;
+        if (!MatrixToTransform(matrices[index], matrixTransform, matrixFailure)) {
+            RecordFailure(report, matrixFailure, nodeTagByMatrixIndex[index],
+                          static_cast<std::int32_t>(index));
+            return false;
+        }
+        if (hierarchyIsWorldSpace) {
+            if (!WorldToLocalTransform(
+                    matrixTransform, pedWorldTransform, nodePedLocal[index])) {
+                RecordFailure(report, SkeletonProbeFailure::InvalidPedMatrix,
+                              nodeTagByMatrixIndex[index],
+                              static_cast<std::int32_t>(index));
+                return false;
+            }
+        } else {
+            nodePedLocal[index] = matrixTransform;
+        }
+    }
+
+    for (std::size_t index = 0; index < hierarchyNodeCount; ++index) {
+        const std::int32_t parent = parentByMatrixIndex[index];
+        output.hanimParentIndices[index] = parent;
+        output.hanimNodeTags[index] = nodeTagByMatrixIndex[index];
+        if (parent >= 0) {
+            if (static_cast<std::size_t>(parent) >= hierarchyNodeCount ||
+                !WorldToLocalTransform(
+                    nodePedLocal[index],
+                    nodePedLocal[static_cast<std::size_t>(parent)],
+                    output.hanimLocalTransforms[index])) {
+                RecordFailure(report, SkeletonProbeFailure::InvalidHierarchyTopology,
+                              nodeTagByMatrixIndex[index],
+                              static_cast<std::int32_t>(index));
+                return false;
+            }
+        } else if (parent == -1) {
+            output.hanimLocalTransforms[index] = nodePedLocal[index];
+        } else {
+            RecordFailure(report, SkeletonProbeFailure::InvalidHierarchyTopology,
+                          nodeTagByMatrixIndex[index],
+                          static_cast<std::int32_t>(index));
+            return false;
+        }
+    }
+
+    output.hanimNodeCount = hierarchyNodeCount;
+    output.hanimMatricesWorldSpace = hierarchyIsWorldSpace;
     return true;
 }
 
