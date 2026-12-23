@@ -228,25 +228,40 @@ RpAtomic* CollectSkinBindPose(RpAtomic* atomic, void* userData) {
     RpGeometry* geometry = RpAtomicGetGeometry(atomic);
     if (!geometry) return atomic;
     RpSkin* skin = RpSkinGeometryGetSkin(geometry);
-    if (!skin || RpSkinGetNumBones(skin) != search->nodeCount) return atomic;
+    if (!skin) return atomic;
 
+    const RwUInt32 skinBoneCount = RpSkinGetNumBones(skin);
+    const RwUInt32 usedBoneCount = RpSkinGetNumUsedBones(skin);
+    const RwUInt8* usedBoneList = RpSkinGetUsedBoneList(skin);
     const RwMatrix* inverseBoneToSkin = RpSkinGetSkinToBoneMatrices(skin);
     RwFrame* atomicFrame = RpAtomicGetFrame(atomic);
     RwMatrix* atomicToWorld = atomicFrame ? RwFrameGetLTM(atomicFrame) : nullptr;
-    if (!inverseBoneToSkin || !atomicToWorld) return atomic;
+    if (skinBoneCount == 0 || usedBoneCount == 0 || !usedBoneList ||
+        !inverseBoneToSkin || !atomicToWorld) return atomic;
 
     ++search->matchingSkinAtomics;
-    // RpSkin's inverse bind matrices share the serialized bone order with
-    // RpHAnimNodeInfo. nodeIndex is the HAnim matrix-array index; usedBoneList
-    // is only a vertex-influence compaction table, not a skeleton remap.
-    for (std::size_t skinBone = 0; skinBone < search->nodeCount; ++skinBone) {
-        const RpHAnimNodeInfo& nodeInfo = search->hierarchy->pNodeInfo[skinBone];
-        const std::int32_t matrixIndex = nodeInfo.nodeIndex;
+
+    // A GTA ped's RpSkin palette is not required to contain every HAnim node.
+    // AML PSDK exposes usedBoneList as the compact-palette -> skin-bone index
+    // remap. Resolve that skin-bone index against HAnim nodeInfo.nodeIndex;
+    // never assume skinBone == nodeInfo array index or skinBoneCount == nodes.
+    for (RwUInt32 usedIndex = 0; usedIndex < usedBoneCount; ++usedIndex) {
+        const RwUInt32 skinBoneIndex = usedBoneList[usedIndex];
+        if (skinBoneIndex >= skinBoneCount) continue;
+
+        std::int32_t matrixIndex = -1;
+        for (std::size_t nodeInfoIndex = 0; nodeInfoIndex < search->nodeCount; ++nodeInfoIndex) {
+            const RpHAnimNodeInfo& nodeInfo = search->hierarchy->pNodeInfo[nodeInfoIndex];
+            if (nodeInfo.nodeIndex == static_cast<std::int32_t>(skinBoneIndex)) {
+                matrixIndex = nodeInfo.nodeIndex;
+                break;
+            }
+        }
         if (matrixIndex < 0 ||
             static_cast<std::size_t>(matrixIndex) >= search->nodeCount) continue;
 
         RwMatrix boneToSkin{};
-        if (!RwMatrixInvert(&boneToSkin, &inverseBoneToSkin[skinBone])) continue;
+        if (!RwMatrixInvert(&boneToSkin, &inverseBoneToSkin[skinBoneIndex])) continue;
         RwMatrix bindWorldMatrix{};
         if (!RwMatrixMultiply(&bindWorldMatrix, atomicToWorld, &boneToSkin)) continue;
 
