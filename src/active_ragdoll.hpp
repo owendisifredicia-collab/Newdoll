@@ -75,6 +75,11 @@ struct StepStats {
     std::uint32_t groundContacts = 0;
     std::uint32_t bodyPairsTested = 0;
     std::uint32_t bodyContacts = 0;
+    std::uint32_t worstJointIndex = static_cast<std::uint32_t>(kJointCount);
+    std::uint32_t worstBodyPartA = static_cast<std::uint32_t>(kPartCount);
+    std::uint32_t worstBodyPartB = static_cast<std::uint32_t>(kPartCount);
+    float maxJointAnchorError = 0.0f;
+    float maxBodyPenetration = 0.0f;
     bool finite = true;
 };
 
