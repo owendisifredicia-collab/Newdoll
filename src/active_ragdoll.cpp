@@ -228,6 +228,7 @@ void ActiveRagdollController::Reset() {
         parts_[i].halfLength = 0.12f;
         parts_[i].transform.position = {0.0f, 0.0f, 1.0f};
         targetPositions_[i] = parts_[i].transform.position;
+        targetGoalPositions_[i] = parts_[i].transform.position;
         targetVelocities_[i] = {};
     }
     CaptureTargetPose();
@@ -244,6 +245,7 @@ bool ActiveRagdollController::SetPart(std::size_t index, const BodyPart& part) {
     parts_[index].capsuleAxisLocal =
         Mul(part.capsuleAxisLocal, 1.0f / axisLength);
     targetPositions_[index] = parts_[index].transform.position;
+    targetGoalPositions_[index] = parts_[index].transform.position;
     targetVelocities_[index] = {};
     return true;
 }
@@ -256,9 +258,9 @@ bool ActiveRagdollController::SetPartTargetPosition(
     Vec3 velocity{};
     if (deltaSeconds > kEpsilon) {
         velocity = Mul(Sub(position, targetPositions_[index]), 1.0f / deltaSeconds);
-        velocity = ClampMagnitude(velocity, 12.0f);
+        velocity = ClampMagnitude(velocity, 24.0f);
     }
-    targetPositions_[index] = position;
+    targetGoalPositions_[index] = position;
     targetVelocities_[index] = velocity;
     return true;
 }
@@ -345,6 +347,7 @@ bool ActiveRagdollController::Step(float frameDelta, StepStats* outputStats) {
 }
 
 void ActiveRagdollController::FixedStep(StepStats& stats) {
+    AdvancePositionTargets();
     if (settings_.muscleMotors) {
         ApplyPositionMuscles();
         ApplyMuscleMotors();
@@ -393,6 +396,23 @@ void ActiveRagdollController::FixedStep(StepStats& stats) {
         stats.maxTargetPositionError = std::max(stats.maxTargetPositionError, targetError);
     }
     if (settings_.bodyCollision) MeasureBodyContactResidual(stats);
+}
+
+void ActiveRagdollController::AdvancePositionTargets() {
+    for (std::size_t i = 0; i < kPartCount; ++i) {
+        const Vec3 remaining = Sub(targetGoalPositions_[i], targetPositions_[i]);
+        const float distance = Length(remaining);
+        const float speed = Length(targetVelocities_[i]);
+        if (distance <= kEpsilon || speed <= kEpsilon) continue;
+
+        const float stepDistance = speed * kFixedStep;
+        if (distance <= stepDistance) {
+            targetPositions_[i] = targetGoalPositions_[i];
+        } else {
+            targetPositions_[i] = Add(
+                targetPositions_[i], Mul(targetVelocities_[i], kFixedStep));
+        }
+    }
 }
 
 void ActiveRagdollController::ApplyPositionMuscles() {
