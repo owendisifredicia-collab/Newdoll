@@ -226,6 +226,40 @@ int main() {
     assert(movingPoseMotor.Part(0).velocity.x > 15.0f);
     assert(movingPoseMotor.Part(0).velocity.x < 17.0f);
 
+    // High-frequency animation pose tracking: the servo should keep a
+    // sinusoidal 30 Hz sample path bounded while physics runs at 60 Hz.
+    ActiveRagdollController oscillatingPoseMotor;
+    disableAllParts(oscillatingPoseMotor);
+    oscillatingPoseMotor.SetSettings(motorSettings);
+    assert(oscillatingPoseMotor.SetPart(0, trackedBody));
+    StepStats oscillatingStats{};
+    float maximumOscillatingError = 0.0f;
+    for (int callback = 0; callback < 120; ++callback) {
+        const float time = static_cast<float>(callback + 1) / 30.0f;
+        const float targetX = 0.30f * std::sin(2.0f * 3.14159265f * 1.5f * time);
+        assert(oscillatingPoseMotor.SetPartTargetPosition(
+            0, {targetX, 0.0f, 1.0f}, 1.0f / 30.0f));
+        assert(oscillatingPoseMotor.Step(1.0f / 30.0f, &oscillatingStats));
+        maximumOscillatingError = std::max(
+            maximumOscillatingError, oscillatingStats.maxTargetPositionError);
+    }
+    assert(maximumOscillatingError < 0.35f);
+    assert(oscillatingPoseMotor.IsFinite());
+
+    // Requested animation velocities beyond the hard cap must be visible in
+    // diagnostics instead of silently appearing as ordinary tracking lag.
+    ActiveRagdollController targetSpeedClamp;
+    disableAllParts(targetSpeedClamp);
+    targetSpeedClamp.SetSettings(motorSettings);
+    assert(targetSpeedClamp.SetPart(0, trackedBody));
+    assert(targetSpeedClamp.SetPartTargetPosition(
+        0, {2.5f, 0.0f, 1.0f}, 1.0f / 30.0f));
+    StepStats speedClampStats{};
+    assert(targetSpeedClamp.Step(kFixedStep, &speedClampStats));
+    assert(speedClampStats.maxRequestedTargetSpeed > 60.0f);
+    assert(speedClampStats.targetSpeedClampEvents > 0);
+    assert(speedClampStats.maxTargetInterpolationError > 1.0f);
+
     // Angular PD output is a bounded relative acceleration. The capsule
     // length participates in inertia, so the shorter/lighter sphere rotates
     // more than the long capsule while their relative speed remains bounded.
