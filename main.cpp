@@ -532,7 +532,14 @@ ON_MOD_LOAD()
                 const bool shouldActivateRagdoll =
                     !gPlayerRagdollActive &&
                     (gRagdollTestMode || (gRagdollOnDeath && !ped->IsAlive()));
-                if (shouldActivateRagdoll) ActivatePlayerRagdoll(pose, ped->IsAlive());
+                if (shouldActivateRagdoll &&
+                    ActivatePlayerRagdoll(pose, ped->IsAlive())) {
+                    // 'now' was captured at callback entry. Reuse that exact
+                    // timestamp so the first same-frame update cannot produce
+                    // a negative delta after ActivatePlayerRagdoll samples a
+                    // slightly later steady_clock::now().
+                    gLastDeliriumTick = now;
+                }
 
                 if (gDeliriumRagdollActive) {
                     const float frameDelta = std::chrono::duration<float>(
