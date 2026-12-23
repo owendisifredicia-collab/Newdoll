@@ -99,6 +99,37 @@ int main() {
     assert(bindingDiagnostics.maxMeasuredSpan < 0.5f);
     assert(bindingDiagnostics.maxAnchorMismatch < 1.0e-4f);
 
+    // Refresh animated muscle targets without replacing the persistent
+    // controller's body transforms, velocities, or calibrated joint anchors.
+    SkeletonPose animatedTargetPose = calibrationPose;
+    animatedTargetPose.parts[1].rotation = {0.0f, 0.0f, 0.70710678f, 0.70710678f};
+    const Vec3 leftThighPositionBefore =
+        boundController.Part(1).transform.position;
+    const Vec3 leftHipAnchorBefore =
+        boundController.Joint(0).parentAnchor;
+    assert(UpdateControllerMuscleTargetsFromSkeletonPose(
+        boundController, animatedTargetPose));
+    assert(std::fabs(
+        boundController.Joint(0).targetRelativeRotation.z - 0.70710678f) < 1.0e-4f);
+    assert(std::fabs(
+        boundController.Part(1).transform.position.x - leftThighPositionBefore.x) < 1.0e-6f);
+    assert(std::fabs(
+        boundController.Part(1).transform.position.y - leftThighPositionBefore.y) < 1.0e-6f);
+    assert(std::fabs(
+        boundController.Part(1).transform.position.z - leftThighPositionBefore.z) < 1.0e-6f);
+    assert(boundController.Joint(0).parentAnchor.x == leftHipAnchorBefore.x);
+    assert(boundController.Joint(0).parentAnchor.y == leftHipAnchorBefore.y);
+    assert(boundController.Joint(0).parentAnchor.z == leftHipAnchorBefore.z);
+
+    SkeletonPose invalidTargetPose = animatedTargetPose;
+    invalidTargetPose.valid = false;
+    const Quat targetBeforeReject =
+        boundController.Joint(0).targetRelativeRotation;
+    assert(!UpdateControllerMuscleTargetsFromSkeletonPose(
+        boundController, invalidTargetPose));
+    assert(boundController.Joint(0).targetRelativeRotation.z ==
+           targetBeforeReject.z);
+
     float verifiedMass = 0.0f;
     for (std::size_t i = 0; i < kPartCount; ++i) {
         const BodyPart& body = boundController.Part(i);
