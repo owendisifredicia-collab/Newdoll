@@ -131,6 +131,61 @@ int main() {
         assert(std::fabs(std::fabs(rotationDot) - 1.0f) < 1.0e-4f);
     }
 
+    // Rebuild a complete hierarchy: the two extra nodes model head and
+    // hand children that are not direct physics proxies. They must follow
+    // their moved parents using their captured local transforms.
+    SkeletonPose hierarchyPose = calibrationPose;
+    hierarchyPose.hanimNodeCount = 22;
+    const std::array<std::int32_t, kGtaSaBoneCount> mappedParents = {{
+        -1, 0, 1, 2, 3, 4, 3, 6, 7, 8,
+         3,10,11,12, 0,14,15, 0,17,18
+    }};
+    for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
+        hierarchyPose.hanimNodeTags[i] = kGtaSaBoneTags[i];
+        hierarchyPose.hanimParentIndices[i] = mappedParents[i];
+        if (mappedParents[i] < 0) {
+            hierarchyPose.hanimLocalTransforms[i] = calibrationPose.sourceBones[i];
+        } else {
+            assert(WorldToLocalTransform(
+                calibrationPose.sourceBones[i],
+                calibrationPose.sourceBones[static_cast<std::size_t>(mappedParents[i])],
+                hierarchyPose.hanimLocalTransforms[i]));
+        }
+    }
+    hierarchyPose.hanimNodeTags[20] = 700;
+    hierarchyPose.hanimNodeTags[21] = 701;
+    hierarchyPose.hanimParentIndices[20] = 5;
+    hierarchyPose.hanimParentIndices[21] = 9;
+    hierarchyPose.hanimLocalTransforms[20].position = {1.0f, 0.0f, 0.0f};
+    hierarchyPose.hanimLocalTransforms[20].rotation = {};
+    hierarchyPose.hanimLocalTransforms[21].position = {0.0f, 1.0f, 0.0f};
+    hierarchyPose.hanimLocalTransforms[21].rotation = {};
+
+    auto movedBoneTargets = calibrationPose.sourceBones;
+    const float sin45 = std::sin(45.0f * 3.1415926535f / 180.0f);
+    const float cos45 = std::cos(45.0f * 3.1415926535f / 180.0f);
+    movedBoneTargets[5].position.x += 3.0f;
+    movedBoneTargets[5].rotation = {0.0f, 0.0f, sin45, cos45};
+    std::array<Transform, kMaxHAnimNodes> propagatedPose{};
+    assert(BuildHAnimHierarchyPose(
+        hierarchyPose, movedBoneTargets, propagatedPose));
+    for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
+        assert(std::fabs(
+            propagatedPose[i].position.x - movedBoneTargets[i].position.x) < 1.0e-4f);
+        assert(std::fabs(
+            propagatedPose[i].position.y - movedBoneTargets[i].position.y) < 1.0e-4f);
+        assert(std::fabs(
+            propagatedPose[i].position.z - movedBoneTargets[i].position.z) < 1.0e-4f);
+    }
+    assert(std::fabs(
+        propagatedPose[20].position.x - movedBoneTargets[5].position.x) < 1.0e-4f);
+    assert(std::fabs(
+        propagatedPose[20].position.y - (movedBoneTargets[5].position.y + 1.0f)) < 1.0e-4f);
+    assert(std::fabs(
+        propagatedPose[21].position.x - calibrationPose.sourceBones[9].position.x) < 1.0e-4f);
+    assert(std::fabs(
+        propagatedPose[21].position.y - (calibrationPose.sourceBones[9].position.y + 1.0f)) < 1.0e-4f);
+
     // Refresh animated muscle targets without replacing the persistent
     // controller's body transforms, velocities, or calibrated joint anchors.
     SkeletonPose animatedTargetPose = calibrationPose;
