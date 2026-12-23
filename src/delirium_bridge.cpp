@@ -11,6 +11,9 @@
 #include <fcntl.h>
 #include <link.h>
 #include <string>
+#if defined(__ANDROID__)
+#include <aml-psdk/game_sa/engine/World.h>
+#endif
 #include <utility>
 #include <vector>
 #include <sys/stat.h>
@@ -47,12 +50,17 @@ struct DeliriumApi {
     NmBuild* (*buildFit)(const NmBuild*, const float*) = nullptr;
     NmWorld* (*worldCreate)() = nullptr;
     std::int32_t (*worldAddFloor)(NmWorld*, float, float, float, float) = nullptr;
+    std::int32_t (*worldSetMesh)(NmWorld*, std::int32_t, const float*, std::int32_t,
+        const std::uint32_t*, std::int32_t, const std::uint8_t*) = nullptr;
     void (*worldDestroy)(NmWorld*) = nullptr;
     NmAgent* (*agentCreate)(const NmBuild*, const float*, float, float) = nullptr;
     void (*agentDestroy)(NmAgent*) = nullptr;
     std::int32_t (*agentTaskRelax)(NmAgent*, float, float) = nullptr;
-    std::int32_t (*agentHold)(NmAgent*, const char*, float, float, float) = nullptr;
     std::int32_t (*agentFollow)(NmAgent*, const char*, float) = nullptr;
+    std::int32_t (*agentPsAnimateConfigure)(NmAgent*, std::int32_t, const float*, std::int32_t) = nullptr;
+    std::int32_t (*agentPsAnimatePose)(NmAgent*, const float*, std::int32_t) = nullptr;
+    std::int32_t (*agentHasFallen)(const NmAgent*) = nullptr;
+    std::int32_t (*agentGetCom)(const NmAgent*, float*, float*) = nullptr;
     std::int32_t (*messageSendText)(NmAgent*, const NmWorld*, const char*) = nullptr;
     std::int32_t (*agentStep)(NmAgent*, const NmWorld*, float) = nullptr;
     std::int32_t (*rigJoints)(std::int32_t, const std::int32_t*, const float*, std::int32_t*, float*) = nullptr;
@@ -77,6 +85,8 @@ struct DeliriumSession {
     std::vector<float> restFrames;
     std::vector<float> restPositions;
     std::array<float, kMaxHAnimNodes * 4 + 3> poseOutput{};
+    std::array<float, kMaxHAnimNodes * 4 + 3> previousPoseOutput{};
+    std::int32_t poseHipsRigIndex = -1;
     float metresPerGameUnit = 1.0f;
     std::uint32_t diagnosticFrames = 0;
     std::uint32_t diagnosticPhysicsSteps = 0;
@@ -84,7 +94,14 @@ struct DeliriumSession {
     float diagnosticMinDelta = 0.0f;
     float diagnosticMaxDelta = 0.0f;
     float fixedStepAccumulator = 0.0f;
+    float terrainUpdateTimer = 0.0f;
+    Vec3 lastTerrainPedPosition{};
+    bool haveLastTerrainPedPosition = false;
+    bool terrainMeshReady = false;
+    bool terrainFrozen = false;
+    bool poseHistoryValid = false;
     bool animationFollow = false;
+    bool psAnimateEnabled = false;
     bool active = false;
 };
 
@@ -114,6 +131,11 @@ bool BindSymbol(T& target, const char* name) {
     return target != nullptr;
 }
 
+template <typename T>
+void BindOptionalSymbol(T& target, const char* name) {
+    target = reinterpret_cast<T>(dlsym(gApi.handle, name));
+}
+
 bool BindApi() {
 #define NM_BIND(field, symbol) if (!BindSymbol(gApi.field, symbol)) { Log(std::string("Delirium SDK missing export: ") + symbol); return false; }
     NM_BIND(version, "nm_version")
@@ -130,12 +152,16 @@ bool BindApi() {
     NM_BIND(buildFit, "nm_build_fit")
     NM_BIND(worldCreate, "nm_world_create")
     NM_BIND(worldAddFloor, "nm_world_add_floor")
+    BindOptionalSymbol(gApi.worldSetMesh, "nm_world_set_mesh");
     NM_BIND(worldDestroy, "nm_world_destroy")
     NM_BIND(agentCreate, "nm_agent_create")
     NM_BIND(agentDestroy, "nm_agent_destroy")
     NM_BIND(agentTaskRelax, "nm_agent_task_relax")
-    NM_BIND(agentHold, "nm_agent_hold")
     NM_BIND(agentFollow, "nm_agent_follow")
+    BindOptionalSymbol(gApi.agentPsAnimateConfigure, "nm_agent_psanimate_configure");
+    BindOptionalSymbol(gApi.agentPsAnimatePose, "nm_agent_psanimate_pose");
+    BindOptionalSymbol(gApi.agentHasFallen, "nm_agent_has_fallen");
+    BindOptionalSymbol(gApi.agentGetCom, "nm_agent_get_com");
     NM_BIND(messageSendText, "nm_msg_send_text")
     NM_BIND(agentStep, "nm_agent_step")
     NM_BIND(rigJoints, "nm_rig_joints")
