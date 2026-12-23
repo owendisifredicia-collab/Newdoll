@@ -82,6 +82,13 @@ bool InitializeControllerFromSkeletonPose(
     const SkeletonPose& pose,
     SkeletonControllerBindingDiagnostics* diagnostics = nullptr);
 
+// Update only muscle target rotations from the latest animation pose.
+// Body transforms, velocities, masses, collision geometry, and joint anchors
+// remain owned by the persistent physics controller.
+bool UpdateControllerMuscleTargetsFromSkeletonPose(
+    ActiveRagdollController& controller,
+    const SkeletonPose& pose);
+
 // Input order is exactly kGtaSaBoneTags. Source transforms are local to the
 // ped's RenderWare object; this function does not apply the ped world matrix.
 bool BuildSkeletonPose(
