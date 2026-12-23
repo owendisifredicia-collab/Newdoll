@@ -238,6 +238,8 @@ struct SkeletonProbeDiagnostics {
     std::array<float, 9> pelvisRelativeBasis{};
     bool hasBoneOrientationDiagnostics = false;
     std::array<SkeletonBoneOrientationDiagnostics, kGtaSaBoneCount> boneOrientations{};
+    bool bindPoseValid = false;
+    std::size_t bindPoseDirectNodeCount = 0;
     std::size_t validBoneCount = 0;
     Vec3 failedMatrixPosition{};
     Vec3 pedWorldPosition{};
