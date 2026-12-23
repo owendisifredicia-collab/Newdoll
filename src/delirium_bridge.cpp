@@ -429,14 +429,6 @@ bool BuildOrderedSkeleton(const SkeletonPose& pose, DeliriumSession& session, st
     return true;
 }
 
-bool HasCriticalRigDiagnostic(const char* text) {
-    if (!text || !*text) return false;
-    return std::strstr(text, "under bone") != nullptr ||
-           std::strstr(text, "left and right swapped") != nullptr ||
-           std::strstr(text, "no bone on") != nullptr ||
-           std::strstr(text, "hand is above") != nullptr;
-}
-
 } // namespace
 
 bool InitializeDeliriumEngine(const char* amlConfigPath, DeliriumLogFn log) {
