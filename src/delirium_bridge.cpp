@@ -8,11 +8,20 @@
 #include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <link.h>
 #include <string>
 #include <utility>
 #include <vector>
+#include <sys/stat.h>
 #include <unistd.h>
+
+#if defined(__ANDROID__)
+extern "C" {
+extern const unsigned char newdoll_delirium_blob_start[];
+extern const unsigned char newdoll_delirium_blob_end[];
+}
+#endif
 
 namespace newdoll {
 namespace {
@@ -136,6 +145,43 @@ std::string PluginDirectory() {
     return path.substr(0, slash);
 }
 
+#if defined(__ANDROID__)
+bool ExtractEmbeddedSdkLibrary(const std::string& directory, std::string& outputPath) {
+    const std::size_t byteCount =
+        static_cast<std::size_t>(newdoll_delirium_blob_end - newdoll_delirium_blob_start);
+    if (byteCount < 4096 || directory.empty()) return false;
+
+    // One-file install: the pinned upstream runtime is embedded in libNewdoll.so
+    // and materialized as a private, extensionless cache file only when loaded.
+    outputPath = directory + "/.newdoll_delirium_runtime";
+    const std::string temporaryPath = outputPath + ".tmp";
+    const int fd = open(temporaryPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0700);
+    if (fd < 0) return false;
+
+    std::size_t written = 0;
+    bool ok = true;
+    while (written < byteCount) {
+        const ssize_t amount = write(
+            fd,
+            newdoll_delirium_blob_start + written,
+            byteCount - written);
+        if (amount <= 0) {
+            ok = false;
+            break;
+        }
+        written += static_cast<std::size_t>(amount);
+    }
+    if (ok && fsync(fd) != 0) ok = false;
+    if (fchmod(fd, 0700) != 0) ok = false;
+    if (close(fd) != 0) ok = false;
+    if (!ok || rename(temporaryPath.c_str(), outputPath.c_str()) != 0) {
+        unlink(temporaryPath.c_str());
+        return false;
+    }
+    return true;
+}
+#endif
+
 bool OpenSdkLibrary(const char* configPath) {
     std::vector<std::string> candidates;
     if (configPath && *configPath) {
@@ -153,8 +199,29 @@ bool OpenSdkLibrary(const char* configPath) {
             return true;
         }
     }
+
+#if defined(__ANDROID__)
+    std::vector<std::string> extractionDirectories;
+    if (configPath && *configPath) extractionDirectories.emplace_back(configPath);
+    if (!pluginDir.empty() &&
+        (extractionDirectories.empty() || extractionDirectories.front() != pluginDir)) {
+        extractionDirectories.emplace_back(pluginDir);
+    }
+    for (const std::string& directory : extractionDirectories) {
+        std::string embeddedPath;
+        if (!ExtractEmbeddedSdkLibrary(directory, embeddedPath)) continue;
+        gApi.handle = dlopen(embeddedPath.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (gApi.handle) {
+            gLibraryPath = embeddedPath + " (embedded in libNewdoll.so)";
+            Log("Embedded Open Delirium++ runtime extracted automatically; no second plugin file is required.");
+            return true;
+        }
+        unlink(embeddedPath.c_str());
+    }
+#endif
+
     const char* error = dlerror();
-    Log(std::string("Delirium SDK not loaded. Put libdelirium_room.so beside libNewdoll.so or in the AML config folder.") +
+    Log(std::string("Delirium SDK not loaded. The embedded runtime could not be extracted or loaded.") +
         (error ? std::string(" Loader: ") + error : std::string()));
     return false;
 }
