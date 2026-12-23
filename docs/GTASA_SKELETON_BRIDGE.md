@@ -74,13 +74,18 @@ valid `SkeletonPose`:
   and measures their mismatch against the shared sampled joint centre. Binding
   is rejected if any anchor differs by more than 0.001 game units.
 
-The optional `log_controller_binding=1` diagnostic runs this conversion on a
-temporary controller every third successful player sample and reports the
-bound part/joint counts plus the maximum anchor mismatch. It does not call
-`ActiveRagdollController::Step()`, keep a live controller between samples,
-change ped state, or write matrices to GTA. The captured target is only a
-snapshot of whichever animation pose was sampled; it is not a finalized
-neutral bind pose and should not yet be used as the ragdoll activation pose.
+The persistent player runtime initializes one controller from the first valid
+pose and retains its transforms, velocities, collision geometry, and calibrated
+joint anchors across render callbacks. `UpdateControllerMuscleTargetsFromSkeletonPose()`
+refreshes only the relative muscle target rotations from each subsequent
+animation sample; it does not snap physics body transforms back to animation.
+The fixed-step solver advances using measured callback delta time. The
+`log_controller_binding=1` option logs the initial mapping and anchor residual.
+
+This remains a ped-local shadow simulation: gravity and ground contact are
+disabled because the runtime does not yet convert the controller to world
+space. The solver does not write HAnim matrices or change ped state, so the
+visible game ped continues using its original animation.
 
 ## Sampling and coordinate space
 
@@ -91,10 +96,12 @@ hierarchy, the ped entity matrix is used to inverse-transform the sampled bone
 matrices into that object space. This is read-only and does not write matrices
 back to the entity or hierarchy.
 
-An optional diagnostic can be enabled with [Diagnostics] probe_player_skeleton=1.
-It listens after CPed::PreRenderAfterTest for the player only and samples once
-per 120 player pre-render callbacks. This is a diagnostic hook, not a physics
-hook. It logs whether the source pose is valid plus a few object-space points.
+The persistent physics hook listens after CPed::PreRenderAfterTest for the
+player and samples every player pre-render callback while
+[Runtime] persistent_physics=1. It advances the retained controller using the
+measured callback delta. The separate verbose diagnostic can be enabled with
+[Diagnostics] probe_player_skeleton=1 and reports one detailed sample every
+120 callbacks. The runtime still reads only; it does not write matrices.
 
 With log_bone_orientations=1 (default), every third successful world-space
 sample logs a 3x3 orientation matrix for each of the 19 source bones relative
@@ -132,13 +139,12 @@ animation flags, or hand animation ownership to Newdoll.
 - Confirm the actual HAnim frame parent chain and any bones whose nearest
   ancestor is not represented in the 19 sampled tags.
 - Confirm the chosen skin atomic/hierarchy is stable across skin/clothing models.
-- Convert object-space pose and velocity to a consistent world-space solver basis.
-- Validate the 21 segment-centre and 20 joint-anchor map across idle, walking,
-  running, turning and mirrored poses. Hand/foot endpoints and the procedural
-  torso split remain approximations until verified against model proportions.
+- Convert the retained controller to world space and establish a stable ped-root transform/velocity feed.
+- Add GTA world and vehicle collision, with floor height from actual ped/world contact.
+- Validate joint-target response and collision stability while idle, walking, running, turning, and mirrored poses.
+- Confirm the chosen skin atomic/hierarchy across CJ skins and clothing models.
 - Build final dimensions and mass distribution from verified CJ/NPC proportions.
-- Implement write-back and native death/ragdoll ownership handoff behind a
-  kill-switch only after read-only sampling is proven stable.
+- Implement controlled HAnim write-back and animation/death ownership handoff behind a kill-switch, followed by safe get-up recovery.
 
-Until these gates are passed, this is a mapping/probe build, not an in-game
-active ragdoll.
+Until these gates are passed, this is a persistent shadow-physics integration,
+not yet an in-game active ragdoll.
