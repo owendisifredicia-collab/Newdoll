@@ -49,7 +49,10 @@ The `[Runtime]` key `persistent_physics=1` (default on) retains one player contr
 
 ## Install status
 
-This milestone builds a rest-pose-calibrated HAnim ragdoll write-back path. A host regression test reconstructs all 19 source bones at the exact initial position and rotation before any physics step. First visual validation should use `ragdoll_test_mode=1` so the controller takes ownership immediately; set it back to `0` and retain `ragdoll_on_death=1` for normal use. GTA collision-world integration and get-up recovery are not included yet.
+This milestone builds a rest-pose-calibrated HAnim ragdoll write-back path. A host regression test reconstructs all 20 source bones at the exact initial position and rotation before any physics step. First visual validation should use `ragdoll_test_mode=1` so the controller takes ownership immediately; set it back to `0` and retain `ragdoll_on_death=1` for normal use. GTA collision-world integration and get-up recovery are not included yet.
 
 
 The write-back regression also uses non-identity neck, upper-arm, and calf rotations to check that the captured rest offsets preserve both bone positions and orientations at the exact handoff pose.
+
+
+The ragdoll bridge maps the actual GTA SA `ePedBones` tags (including the separate head node) and rebuilds the full HAnim matrix hierarchy from parent-local transforms. Unmapped descendants such as head details, hands, and feet inherit their moved parent instead of retaining stale animated matrices.
