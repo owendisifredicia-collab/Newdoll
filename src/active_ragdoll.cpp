@@ -119,7 +119,11 @@ Vec3 QuatErrorVector(Quat q) {
 float InverseInertiaApprox(const BodyPart& part) {
     const float radius = std::max(0.035f, part.radius);
     const float mass = std::max(0.05f, part.mass);
-    const float inertia = 0.4f * mass * radius * radius;
+    const float length = 2.0f * std::max(0.0f, part.halfLength);
+    // Isotropic transverse-axis approximation for a capsule/rod. The old
+    // sphere-only estimate ignored segment length and exaggerated limb spin.
+    const float inertia = mass *
+        (length * length / 12.0f + 0.4f * radius * radius);
     return 1.0f / std::max(0.0001f, inertia);
 }
 bool Finite(const Vec3& v) {
@@ -135,6 +139,35 @@ bool Finite(const BodyPart& p) {
            Finite(p.capsuleAxisLocal) &&
            std::isfinite(p.mass) && std::isfinite(p.radius) &&
            std::isfinite(p.halfLength);
+}
+
+using CollisionIgnoreMatrix =
+    std::array<std::array<bool, kPartCount>, kPartCount>;
+
+CollisionIgnoreMatrix BuildCollisionIgnoreMatrix(
+    const std::array<BodyPart, kPartCount>& parts,
+    const std::array<JointDefinition, kJointCount>& joints) {
+    bool connected[kPartCount][kPartCount] = {};
+    for (const JointDefinition& joint : joints) {
+        connected[joint.parent][joint.child] = true;
+        connected[joint.child][joint.parent] = true;
+    }
+
+    CollisionIgnoreMatrix ignored{};
+    for (std::size_t i = 0; i < kPartCount; ++i) {
+        for (std::size_t j = i + 1; j < kPartCount; ++j) {
+            ignored[i][j] = connected[i][j] || (i == 9 && j == 12);
+            if (ignored[i][j]) continue;
+            for (std::size_t middle = 0; middle < kPartCount; ++middle) {
+                if (parts[middle].enabled &&
+                    connected[i][middle] && connected[middle][j]) {
+                    ignored[i][j] = true;
+                    break;
+                }
+            }
+        }
+    }
+    return ignored;
 }
 
 } // namespace
@@ -166,9 +199,9 @@ const std::array<JointDefinition, kJointCount>& DefaultJointLayout() {
         for (std::size_t i = 0; i < kJointCount; ++i) {
             result[i].parent = links[i][0];
             result[i].child = links[i][1];
-            result[i].stiffness = 90.0f;
-            result[i].damping = 9.0f;
-            result[i].maxTorque = 180.0f;
+            result[i].stiffness = 36.0f;
+            result[i].damping = 12.0f;
+            result[i].maxAngularAcceleration = 70.0f;
             result[i].maxAnchorCorrection = 0.22f;
         }
         return result;
@@ -194,6 +227,8 @@ void ActiveRagdollController::Reset() {
         parts_[i].radius = 0.095f;
         parts_[i].halfLength = 0.12f;
         parts_[i].transform.position = {0.0f, 0.0f, 1.0f};
+        targetPositions_[i] = parts_[i].transform.position;
+        targetVelocities_[i] = {};
     }
     CaptureTargetPose();
 }
@@ -208,6 +243,23 @@ bool ActiveRagdollController::SetPart(std::size_t index, const BodyPart& part) {
     parts_[index].transform.rotation = QuatNormalize(part.transform.rotation);
     parts_[index].capsuleAxisLocal =
         Mul(part.capsuleAxisLocal, 1.0f / axisLength);
+    targetPositions_[index] = parts_[index].transform.position;
+    targetVelocities_[index] = {};
+    return true;
+}
+
+bool ActiveRagdollController::SetPartTargetPosition(
+    std::size_t index, const Vec3& position, float deltaSeconds) {
+    if (index >= kPartCount || !Finite(position) ||
+        !std::isfinite(deltaSeconds) || deltaSeconds < 0.0f) return false;
+
+    Vec3 velocity{};
+    if (deltaSeconds > kEpsilon) {
+        velocity = Mul(Sub(position, targetPositions_[index]), 1.0f / deltaSeconds);
+        velocity = ClampMagnitude(velocity, 12.0f);
+    }
+    targetPositions_[index] = position;
+    targetVelocities_[index] = velocity;
     return true;
 }
 
@@ -217,8 +269,8 @@ bool ActiveRagdollController::SetJoint(std::size_t index, const JointDefinition&
         !Finite(joint.parentAnchor) || !Finite(joint.childAnchor) ||
         !Finite(joint.targetRelativeRotation) ||
         !std::isfinite(joint.stiffness) || !std::isfinite(joint.damping) ||
-        !std::isfinite(joint.maxTorque) || joint.stiffness < 0.0f ||
-        joint.damping < 0.0f || joint.maxTorque < 0.0f) return false;
+        !std::isfinite(joint.maxAngularAcceleration) || joint.stiffness < 0.0f ||
+        joint.damping < 0.0f || joint.maxAngularAcceleration < 0.0f) return false;
     joints_[index] = joint;
     joints_[index].targetRelativeRotation = QuatNormalize(joint.targetRelativeRotation);
     capturedTargets_[index] = joints_[index].targetRelativeRotation;
@@ -233,6 +285,9 @@ void ActiveRagdollController::SetSettings(const ControllerSettings& settings) {
     settings_.groundRestitution = std::max(0.0f, std::min(1.0f, settings_.groundRestitution));
     settings_.bodyRestitution = std::max(0.0f, std::min(1.0f, settings_.bodyRestitution));
     settings_.bodyFriction = std::max(0.0f, std::min(1.0f, settings_.bodyFriction));
+    settings_.positionMuscleStiffness = std::max(0.0f, settings_.positionMuscleStiffness);
+    settings_.positionMuscleDamping = std::max(0.0f, settings_.positionMuscleDamping);
+    settings_.maxPositionAcceleration = std::max(0.0f, settings_.maxPositionAcceleration);
 }
 
 const BodyPart& ActiveRagdollController::Part(std::size_t index) const {
@@ -290,7 +345,10 @@ bool ActiveRagdollController::Step(float frameDelta, StepStats* outputStats) {
 }
 
 void ActiveRagdollController::FixedStep(StepStats& stats) {
-    if (settings_.muscleMotors) ApplyMuscleMotors();
+    if (settings_.muscleMotors) {
+        ApplyPositionMuscles();
+        ApplyMuscleMotors();
+    }
     IntegrateBodies();
 
     // Joint anchors and self-collision can push against each other. Three
@@ -329,6 +387,27 @@ void ActiveRagdollController::FixedStep(StepStats& stats) {
         stats.maxJointAnchorError = finalMaxJointError;
         stats.worstJointIndex = finalWorstJoint;
     }
+    for (std::size_t i = 0; i < kPartCount; ++i) {
+        if (!parts_[i].enabled) continue;
+        const float targetError = Length(Sub(targetPositions_[i], parts_[i].transform.position));
+        stats.maxTargetPositionError = std::max(stats.maxTargetPositionError, targetError);
+    }
+    if (settings_.bodyCollision) MeasureBodyContactResidual(stats);
+}
+
+void ActiveRagdollController::ApplyPositionMuscles() {
+    for (std::size_t i = 0; i < kPartCount; ++i) {
+        BodyPart& part = parts_[i];
+        if (!part.enabled) continue;
+
+        const Vec3 positionError = Sub(targetPositions_[i], part.transform.position);
+        const Vec3 velocityError = Sub(targetVelocities_[i], part.velocity);
+        Vec3 acceleration = Add(
+            Mul(positionError, settings_.positionMuscleStiffness),
+            Mul(velocityError, settings_.positionMuscleDamping));
+        acceleration = ClampMagnitude(acceleration, settings_.maxPositionAcceleration);
+        part.velocity = Add(part.velocity, Mul(acceleration, kFixedStep));
+    }
 }
 
 void ActiveRagdollController::ApplyMuscleMotors() {
@@ -347,14 +426,26 @@ void ActiveRagdollController::ApplyMuscleMotors() {
         Vec3 errorWorld = Rotate(parentRotation, errorLocal);
         const Vec3 relativeAngularVelocity = Sub(child.angularVelocity, parent.angularVelocity);
 
-        Vec3 torque = Sub(Mul(errorWorld, joint.stiffness),
-                          Mul(relativeAngularVelocity, joint.damping));
-        torque = ClampMagnitude(torque, joint.maxTorque);
+        Vec3 relativeAngularAcceleration = Sub(
+            Mul(errorWorld, joint.stiffness),
+            Mul(relativeAngularVelocity, joint.damping));
+        relativeAngularAcceleration = ClampMagnitude(
+            relativeAngularAcceleration, joint.maxAngularAcceleration);
 
         const float parentInvI = InverseInertiaApprox(parent);
         const float childInvI = InverseInertiaApprox(child);
-        parent.angularVelocity = Sub(parent.angularVelocity, Mul(torque, parentInvI * kFixedStep));
-        child.angularVelocity = Add(child.angularVelocity, Mul(torque, childInvI * kFixedStep));
+        const float totalInvI = parentInvI + childInvI;
+        if (totalInvI <= kEpsilon) continue;
+
+        // Apply the requested relative angular acceleration once, distributed
+        // by inverse inertia. Do not multiply a PD acceleration by inverse
+        // inertia a second time (the old torque-style path over-spun limbs).
+        parent.angularVelocity = Sub(
+            parent.angularVelocity,
+            Mul(relativeAngularAcceleration, parentInvI / totalInvI * kFixedStep));
+        child.angularVelocity = Add(
+            child.angularVelocity,
+            Mul(relativeAngularAcceleration, childInvI / totalInvI * kFixedStep));
     }
 }
 
@@ -425,31 +516,10 @@ void ActiveRagdollController::SolveBodyContacts(StepStats& stats) {
     constexpr float kPositionCorrectionPercent = 0.80f;
     constexpr float kMaxPositionCorrectionPerPass = 0.05f;
 
-    // Build the skeleton collision exclusion graph once per fixed step.
-    // Body proxies within two joints of each other overlap by design around
-    // articulated pivots; resolving those contacts fights the same joint chain.
-    bool connected[kPartCount][kPartCount] = {};
-    for (const JointDefinition& joint : joints_) {
-        connected[joint.parent][joint.child] = true;
-        connected[joint.child][joint.parent] = true;
-    }
-
-    bool ignorePair[kPartCount][kPartCount] = {};
-    for (std::size_t i = 0; i < kPartCount; ++i) {
-        for (std::size_t j = i + 1; j < kPartCount; ++j) {
-            ignorePair[i][j] = connected[i][j];
-            if (ignorePair[i][j]) continue;
-            for (std::size_t middle = 0; middle < kPartCount; ++middle) {
-                // A disabled intermediate proxy means the two remaining
-                // enabled bodies are no longer adjacent through a live body.
-                if (parts_[middle].enabled &&
-                    connected[i][middle] && connected[middle][j]) {
-                    ignorePair[i][j] = true;
-                    break;
-                }
-            }
-        }
-    }
+    // Exclude direct/two-hop neighbours plus the known Spine2/Head proxy
+    // overlap at the short upper-torso chain.
+    const CollisionIgnoreMatrix ignorePair =
+        BuildCollisionIgnoreMatrix(parts_, joints_);
 
     for (std::size_t i = 0; i < kPartCount; ++i) {
         BodyPart& a = parts_[i];
@@ -560,6 +630,38 @@ void ActiveRagdollController::SolveBodyContacts(StepStats& stats) {
                     Mul(tangent, frictionImpulseMagnitude);
                 a.velocity = Sub(a.velocity, Mul(frictionImpulse, inverseMassA));
                 b.velocity = Add(b.velocity, Mul(frictionImpulse, inverseMassB));
+            }
+        }
+    }
+}
+
+void ActiveRagdollController::MeasureBodyContactResidual(StepStats& stats) const {
+    const CollisionIgnoreMatrix ignorePair =
+        BuildCollisionIgnoreMatrix(parts_, joints_);
+    for (std::size_t i = 0; i < kPartCount; ++i) {
+        const BodyPart& a = parts_[i];
+        if (!a.enabled) continue;
+        const Vec3 axisA = Rotate(a.transform.rotation, a.capsuleAxisLocal);
+        const Vec3 a0 = Sub(a.transform.position, Mul(axisA, a.halfLength));
+        const Vec3 a1 = Add(a.transform.position, Mul(axisA, a.halfLength));
+
+        for (std::size_t j = i + 1; j < kPartCount; ++j) {
+            const BodyPart& b = parts_[j];
+            if (!b.enabled || ignorePair[i][j]) continue;
+
+            const Vec3 axisB = Rotate(b.transform.rotation, b.capsuleAxisLocal);
+            const Vec3 b0 = Sub(b.transform.position, Mul(axisB, b.halfLength));
+            const Vec3 b1 = Add(b.transform.position, Mul(axisB, b.halfLength));
+            Vec3 pointA{};
+            Vec3 pointB{};
+            ClosestPointsOnSegments(a0, a1, b0, b1, pointA, pointB);
+            const float penetration =
+                a.radius + b.radius - Length(Sub(pointB, pointA));
+            if (std::isfinite(penetration) &&
+                penetration > stats.maxResidualBodyPenetration) {
+                stats.maxResidualBodyPenetration = penetration;
+                stats.residualBodyPartA = static_cast<std::uint32_t>(i);
+                stats.residualBodyPartB = static_cast<std::uint32_t>(j);
             }
         }
     }
