@@ -9,14 +9,19 @@
 int main() {
     using namespace newdoll;
 
-    assert(kGtaSaBoneCount == 19);
+    assert(kGtaSaBoneCount == 20);
     assert(kPartCount == 21);
-    assert(kGtaSaBoneTags[0] == BONE_PELVIS);
-    assert(kGtaSaBoneTags[5] == BONE_R_CLAVICLE);
-    assert(kGtaSaBoneTags[13] == BONE_L_THIGH);
-    assert(kGtaSaBoneTags[18] == BONE_R_FOOT);
+    assert(kGtaSaBoneTags[0] == BONE_PELVIS1);
+    assert(kGtaSaBoneTags[1] == BONE_PELVIS);
+    assert(kGtaSaBoneTags[3] == BONE_UPPERTORSO);
+    assert(kGtaSaBoneTags[4] == BONE_NECK);
+    assert(kGtaSaBoneTags[5] == BONE_HEAD);
+    assert(kGtaSaBoneTags[6] == BONE_RIGHTUPPERTORSO);
+    assert(kGtaSaBoneTags[10] == BONE_LEFTUPPERTORSO);
+    assert(kGtaSaBoneTags[14] == BONE_LEFTHIP);
+    assert(kGtaSaBoneTags[19] == BONE_RIGHTANKLE);
     assert(std::string(GtaSaBoneName(BONE_PELVIS)) == "Pelvis");
-    assert(std::string(GtaSaBoneName(BONE_L_FORE_ARM)) == "LeftForearm");
+    assert(std::string(GtaSaBoneName(BONE_LEFTELBOW)) == "LeftElbow");
     assert(std::string(GtaSaBoneName(-1)) == "Unknown");
 
     // HAnim stores a flattened traversal plus PUSH/POP flags. Reconstruct
@@ -52,30 +57,32 @@ int main() {
         source[index].position = position;
     };
 
-    // Standing test skeleton. Source order is exactly kGtaSaBoneTags.
-    setSource(0,  {0.0f, 0.0f, 0.0f});   // pelvis
-    setSource(1,  {0.0f, 0.0f, 0.0f});   // spine root
-    setSource(2,  {0.0f, 0.0f, 2.0f});   // spine1
-    setSource(3,  {0.0f, 0.0f, 6.0f});   // neck
-    setSource(4,  {0.0f, 0.0f, 7.0f});   // head
-    setSource(5,  {0.0f, -1.0f, 6.0f});  // right clavicle
-    setSource(6,  {2.0f, -1.0f, 6.0f});  // right shoulder
-    setSource(7,  {4.0f, -1.0f, 6.0f});  // right elbow
-    setSource(8,  {6.0f, -1.0f, 6.0f});  // right wrist
-    setSource(9,  {0.0f, 1.0f, 6.0f});   // left clavicle
-    setSource(10, {-2.0f, 1.0f, 6.0f});  // left shoulder
-    setSource(11, {-4.0f, 1.0f, 6.0f});  // left elbow
-    setSource(12, {-6.0f, 1.0f, 6.0f});  // left wrist
-    setSource(13, {-1.0f, 0.0f, -1.0f}); // left hip
-    setSource(14, {-1.0f, 0.0f, -5.0f}); // left knee
-    setSource(15, {-1.0f, 1.0f, -6.0f}); // left ankle
-    setSource(16, {1.0f, 0.0f, -1.0f});  // right hip
-    setSource(17, {1.0f, 0.0f, -5.0f}); // right knee
-    setSource(18, {1.0f, 1.0f, -6.0f}); // right ankle
+    // Standing skeleton in the exact 20-tag sample order:
+    // pelvis1, pelvis, spine1, upper torso, neck, head, limbs.
+    setSource(0,  {0.0f, 0.0f, 0.0f});    // pelvis1
+    setSource(1,  {0.0f, 0.0f, 0.0f});    // pelvis
+    setSource(2,  {0.0f, 0.0f, 2.0f});    // spine1
+    setSource(3,  {0.0f, 0.0f, 6.0f});    // upper torso
+    setSource(4,  {0.0f, 0.0f, 7.0f});    // neck
+    setSource(5,  {0.0f, 0.0f, 8.0f});    // head
+    setSource(6,  {0.0f, -1.0f, 6.0f});   // right upper torso
+    setSource(7,  {2.0f, -1.0f, 6.0f});   // right shoulder
+    setSource(8,  {4.0f, -1.0f, 6.0f});   // right elbow
+    setSource(9,  {6.0f, -1.0f, 6.0f});   // right wrist
+    setSource(10, {0.0f, 1.0f, 6.0f});   // left upper torso
+    setSource(11, {-2.0f, 1.0f, 6.0f});  // left shoulder
+    setSource(12, {-4.0f, 1.0f, 6.0f});  // left elbow
+    setSource(13, {-6.0f, 1.0f, 6.0f});  // left wrist
+    setSource(14, {-1.0f, 0.0f, -1.0f}); // left hip
+    setSource(15, {-1.0f, 0.0f, -5.0f}); // left knee
+    setSource(16, {-1.0f, 1.0f, -6.0f}); // left ankle
+    setSource(17, {1.0f, 0.0f, -1.0f});  // right hip
+    setSource(18, {1.0f, 0.0f, -5.0f});  // right knee
+    setSource(19, {1.0f, 1.0f, -6.0f});  // right ankle
 
-    source[3].rotation = {0.0f, 0.1305262f, 0.0f, 0.9914449f};
-    source[6].rotation = {0.0f, 0.0f, 0.2588190f, 0.9659258f};
-    source[14].rotation = {0.1305262f, 0.0f, 0.0f, 0.9914449f};
+    source[4].rotation = {0.0f, 0.1305262f, 0.0f, 0.9914449f};
+    source[7].rotation = {0.0f, 0.0f, 0.2588190f, 0.9659258f};
+    source[15].rotation = {0.1305262f, 0.0f, 0.0f, 0.9914449f};
 
     SkeletonPose pose{};
     assert(BuildSkeletonPose(source, pose));
@@ -202,7 +209,8 @@ int main() {
     assert(std::fabs(pose.parts[8].position.z - 2.25f) < 1.0e-4f);
     assert(std::fabs(pose.parts[9].position.z - 3.75f) < 1.0e-4f);
     assert(std::fabs(pose.parts[10].position.z - 5.25f) < 1.0e-4f);
-    assert(std::fabs(pose.parts[11].position.z - 6.5f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[11].position.z - 7.5f) < 1.0e-4f);
+    assert(std::fabs(pose.parts[12].position.z - 8.0f) < 1.0e-4f);
     assert(std::fabs(pose.parts[13].position.x + 1.0f) < 1.0e-4f);
     assert(std::fabs(pose.parts[14].position.x + 3.0f) < 1.0e-4f);
     assert(std::fabs(pose.parts[15].position.x + 5.0f) < 1.0e-4f);
