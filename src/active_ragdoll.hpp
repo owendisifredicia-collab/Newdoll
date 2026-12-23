@@ -91,7 +91,7 @@ struct StepStats {
     float maxTargetPositionError = 0.0f;
     float maxTargetInterpolationError = 0.0f;
     float maxRequestedTargetSpeed = 0.0f;
-    float maxPositionMuscleAcceleration = 0.0f;
+    float maxRequestedPositionAcceleration = 0.0f;
     std::uint32_t targetSpeedClampEvents = 0;
     std::uint32_t positionAccelerationClampEvents = 0;
     bool finite = true;
