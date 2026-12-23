@@ -242,6 +242,11 @@ struct SkeletonProbeDiagnostics {
     std::size_t bindPoseDirectNodeCount = 0;
     std::size_t bindPoseSkinAtomicCount = 0;
     std::size_t bindPoseConflictCount = 0;
+    std::size_t bindPoseSkinBoneCount = 0;
+    std::size_t bindPosePaletteMatchCount = 0;
+    std::size_t bindPoseUnmatchedPaletteCount = 0;
+    std::size_t bindPoseInverseFailureCount = 0;
+    std::size_t bindPoseMatrixRejectCount = 0;
     std::size_t validBoneCount = 0;
     Vec3 failedMatrixPosition{};
     Vec3 pedWorldPosition{};

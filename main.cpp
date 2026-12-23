@@ -87,7 +87,7 @@ bool ActivatePlayerRagdoll(
                 static_cast<unsigned>(pose.hanimNodeCount));
             return true;
         }
-        LogBoth("WARNING: Open Delirium++ rejected this HAnim pose; falling back to Newdoll's local controller.");
+        LogBoth("WARNING: Open Delirium++ rejected this HAnim pose; legacy Newdoll controller will be used (native Delirium is NOT active).");
     }
 
     if (!gPlayerPhysicsReady) return false;
@@ -146,7 +146,7 @@ bool ActivatePlayerRagdoll(
 
     gPlayerRagdollActive = true;
     gRagdollWriteBackLogged = false;
-    LogBoth("ACTIVE RAGDOLL ENGAGED: gravity=%.2f, ground=%.3f, 21 parts, 20 joints, 24 mapped HAnim bones; animation muscles=%s; handoff rest pose calibrated.", settings.gravity.z, settings.groundHeight, keepAnimationMuscles ? "soft-active" : "passive");
+    LogBoth("LEGACY FALLBACK ACTIVE (native Delirium inactive): gravity=%.2f, ground=%.3f, 21 parts, 20 joints, 24 mapped HAnim bones; animation muscles=%s; handoff rest pose calibrated.", settings.gravity.z, settings.groundHeight, keepAnimationMuscles ? "soft-active" : "passive");
     return true;
 }
 
@@ -517,11 +517,16 @@ ON_MOD_LOAD()
 
             if (logPoseSample && gUseDeliriumEngine) {
                 LogBoth(
-                    "HAnim neutral bind pose %s: direct RpSkin nodes=%u, skin atomics=%u, conflicting bind nodes=%u.",
+                    "HAnim neutral bind pose %s: direct nodes=%u, skin atomics=%u, conflicts=%u, skin bones=%u, palette matches=%u, unmatched=%u, inverse failures=%u, matrix rejects=%u.",
                     pose.hanimBindPoseValid ? "READY" : "UNAVAILABLE",
                     static_cast<unsigned>(diagnostics.bindPoseDirectNodeCount),
                     static_cast<unsigned>(diagnostics.bindPoseSkinAtomicCount),
-                    static_cast<unsigned>(diagnostics.bindPoseConflictCount));
+                    static_cast<unsigned>(diagnostics.bindPoseConflictCount),
+                    static_cast<unsigned>(diagnostics.bindPoseSkinBoneCount),
+                    static_cast<unsigned>(diagnostics.bindPosePaletteMatchCount),
+                    static_cast<unsigned>(diagnostics.bindPoseUnmatchedPaletteCount),
+                    static_cast<unsigned>(diagnostics.bindPoseInverseFailureCount),
+                    static_cast<unsigned>(diagnostics.bindPoseMatrixRejectCount));
             }
 
             if (gPersistentPhysics || gUseDeliriumEngine) {
@@ -574,7 +579,7 @@ ON_MOD_LOAD()
                     if (newdoll::WriteGtaSaRagdollPose(
                             ped, pose, gPlayerPhysicsController, gPlayerRagdollCalibration)) {
                         if (!gRagdollWriteBackLogged) {
-                            LogBoth("HAnim ragdoll write-back active: all 24 source bones committed.");
+                            LogBoth("Legacy fallback HAnim write-back active: all 24 source bones committed; native Delirium remains inactive.");
                             gRagdollWriteBackLogged = true;
                         }
                     } else {

@@ -216,6 +216,11 @@ struct SkinBindPoseSearch {
     std::array<bool, kMaxHAnimNodes>* haveBind = nullptr;
     std::size_t nodeCount = 0;
     std::size_t matchingSkinAtomics = 0;
+    std::size_t skinBoneCount = 0;
+    std::size_t paletteMatchCount = 0;
+    std::size_t unmatchedPaletteCount = 0;
+    std::size_t inverseFailureCount = 0;
+    std::size_t matrixRejectCount = 0;
     std::size_t directBindNodes = 0;
     std::size_t conflictingBindNodes = 0;
 };
@@ -231,45 +236,61 @@ RpAtomic* CollectSkinBindPose(RpAtomic* atomic, void* userData) {
     if (!skin) return atomic;
 
     const RwUInt32 skinBoneCount = RpSkinGetNumBones(skin);
-    const RwUInt32 usedBoneCount = RpSkinGetNumUsedBones(skin);
-    const RwUInt8* usedBoneList = RpSkinGetUsedBoneList(skin);
     const RwMatrix* inverseBoneToSkin = RpSkinGetSkinToBoneMatrices(skin);
     RwFrame* atomicFrame = RpAtomicGetFrame(atomic);
     RwMatrix* atomicToWorld = atomicFrame ? RwFrameGetLTM(atomicFrame) : nullptr;
-    if (skinBoneCount == 0 || usedBoneCount == 0 || !usedBoneList ||
-        !inverseBoneToSkin || !atomicToWorld) return atomic;
+    if (skinBoneCount == 0 || !inverseBoneToSkin || !atomicToWorld) return atomic;
 
     ++search->matchingSkinAtomics;
+    search->skinBoneCount += skinBoneCount;
 
-    // A GTA ped's RpSkin palette is not required to contain every HAnim node.
-    // AML PSDK exposes usedBoneList as the compact-palette -> skin-bone index
-    // remap. Resolve that skin-bone index against HAnim nodeInfo.nodeIndex;
-    // never assume skinBone == nodeInfo array index or skinBoneCount == nodes.
-    for (RwUInt32 usedIndex = 0; usedIndex < usedBoneCount; ++usedIndex) {
-        const RwUInt32 skinBoneIndex = usedBoneList[usedIndex];
-        if (skinBoneIndex >= skinBoneCount) continue;
-
+    // RpSkin's inverse bind matrix array is indexed by the skin palette.
+    // RpHAnimNodeInfo::nodeIndex is the corresponding skin-bone ID, while
+    // pNodeInfo's ordinal (not nodeIndex) is the actual pMatrixArray slot:
+    // RpHAnimHierarchyUpdateMatrices walks those two arrays in lockstep.
+    // Iterate the full palette: usedBoneList omits non-weighted helper/anchor
+    // bones and therefore cannot supply a complete physical rig bind pose.
+    for (RwUInt32 skinBoneIndex = 0; skinBoneIndex < skinBoneCount; ++skinBoneIndex) {
         std::int32_t matrixIndex = -1;
         for (std::size_t nodeInfoIndex = 0; nodeInfoIndex < search->nodeCount; ++nodeInfoIndex) {
             const RpHAnimNodeInfo& nodeInfo = search->hierarchy->pNodeInfo[nodeInfoIndex];
             if (nodeInfo.nodeIndex == static_cast<std::int32_t>(skinBoneIndex)) {
-                matrixIndex = nodeInfo.nodeIndex;
+                matrixIndex = static_cast<std::int32_t>(nodeInfoIndex);
                 break;
             }
         }
         if (matrixIndex < 0 ||
-            static_cast<std::size_t>(matrixIndex) >= search->nodeCount) continue;
+            static_cast<std::size_t>(matrixIndex) >= search->nodeCount) {
+            ++search->unmatchedPaletteCount;
+            continue;
+        }
+        ++search->paletteMatchCount;
 
         RwMatrix boneToSkin{};
-        if (!RwMatrixInvert(&boneToSkin, &inverseBoneToSkin[skinBoneIndex])) continue;
+        if (!RwMatrixInvert(&boneToSkin, &inverseBoneToSkin[skinBoneIndex])) {
+            ++search->inverseFailureCount;
+            continue;
+        }
+
+        // RenderWare uses row-vector composition (local * parent), matching
+        // RpHAnimHierarchyUpdateMatrices. Bone-to-skin precedes atomic LTM.
         RwMatrix bindWorldMatrix{};
-        if (!RwMatrixMultiply(&bindWorldMatrix, atomicToWorld, &boneToSkin)) continue;
+        if (!RwMatrixMultiply(&bindWorldMatrix, &boneToSkin, atomicToWorld)) {
+            ++search->matrixRejectCount;
+            continue;
+        }
 
         Transform bindWorld{};
         SkeletonProbeFailure matrixFailure = SkeletonProbeFailure::None;
-        if (!MatrixToTransform(bindWorldMatrix, bindWorld, matrixFailure)) continue;
+        if (!MatrixToTransform(bindWorldMatrix, bindWorld, matrixFailure)) {
+            ++search->matrixRejectCount;
+            continue;
+        }
         Transform bindPedLocal{};
-        if (!WorldToLocalTransform(bindWorld, *search->pedWorld, bindPedLocal)) continue;
+        if (!WorldToLocalTransform(bindWorld, *search->pedWorld, bindPedLocal)) {
+            ++search->matrixRejectCount;
+            continue;
+        }
 
         const std::size_t index = static_cast<std::size_t>(matrixIndex);
         if (!(*search->haveBind)[index]) {
@@ -295,7 +316,12 @@ bool BuildNeutralHAnimBindPose(
     const SkeletonPose& sampledPose,
     SkeletonPose& output,
     std::size_t* matchingSkinAtomics,
-    std::size_t* conflictingBindNodes) {
+    std::size_t* conflictingBindNodes,
+    std::size_t* skinBoneCount,
+    std::size_t* paletteMatchCount,
+    std::size_t* unmatchedPaletteCount,
+    std::size_t* inverseFailureCount,
+    std::size_t* matrixRejectCount) {
     const std::size_t count = sampledPose.hanimNodeCount;
     if (!ped || !hierarchy || !parentByMatrixIndex || !nodeTagByMatrixIndex ||
         count == 0 || count > kMaxHAnimNodes) return false;
@@ -327,6 +353,11 @@ bool BuildNeutralHAnimBindPose(
     RpClumpForAllAtomics(ped->m_pRwClump, CollectSkinBindPose, &search);
     if (matchingSkinAtomics) *matchingSkinAtomics = search.matchingSkinAtomics;
     if (conflictingBindNodes) *conflictingBindNodes = search.conflictingBindNodes;
+    if (skinBoneCount) *skinBoneCount = search.skinBoneCount;
+    if (paletteMatchCount) *paletteMatchCount = search.paletteMatchCount;
+    if (unmatchedPaletteCount) *unmatchedPaletteCount = search.unmatchedPaletteCount;
+    if (inverseFailureCount) *inverseFailureCount = search.inverseFailureCount;
+    if (matrixRejectCount) *matrixRejectCount = search.matrixRejectCount;
 
     // The major physical anchors must come from the mesh's neutral skin pose.
     // If they are missing, do not silently promote a death/animation pose to bind.
@@ -469,6 +500,11 @@ struct BindPoseCache {
     std::size_t directNodeCount = 0;
     std::size_t matchingSkinAtomics = 0;
     std::size_t conflictingNodes = 0;
+    std::size_t skinBoneCount = 0;
+    std::size_t paletteMatchCount = 0;
+    std::size_t unmatchedPaletteCount = 0;
+    std::size_t inverseFailureCount = 0;
+    std::size_t matrixRejectCount = 0;
     bool initialized = false;
     bool valid = false;
 };
@@ -595,14 +631,12 @@ bool CaptureGtaSaSkeletonPose(
     bool topologyIndicesValid = true;
     for (std::size_t i = 0; i < hierarchyNodeCount; ++i) {
         const RpHAnimNodeInfo& node = hierarchy->pNodeInfo[i];
-        topologyIndices[i] = node.nodeIndex;
+        // The HAnim updater advances pMatrixArray beside pNodeInfo. Therefore
+        // the true matrix slot is the pNodeInfo ordinal; nodeIndex is kept as
+        // the skin-palette ID used only by the bind-pose lookup below.
+        topologyIndices[i] = static_cast<RwInt32>(i);
         topologyFlags[i] = node.flags;
-        if (node.nodeIndex < 0 ||
-            static_cast<std::size_t>(node.nodeIndex) >= hierarchyNodeCount) {
-            topologyIndicesValid = false;
-            continue;
-        }
-        nodeTagByMatrixIndex[static_cast<std::size_t>(node.nodeIndex)] = node.nodeID;
+        nodeTagByMatrixIndex[i] = node.nodeID;
     }
     if (!topologyIndicesValid ||
         !BuildHAnimParentMap(
@@ -848,6 +882,11 @@ bool CaptureGtaSaSkeletonPose(
 
     std::size_t matchingSkinAtomics = 0;
     std::size_t conflictingBindNodes = 0;
+    std::size_t skinBoneCount = 0;
+    std::size_t paletteMatchCount = 0;
+    std::size_t unmatchedPaletteCount = 0;
+    std::size_t inverseFailureCount = 0;
+    std::size_t matrixRejectCount = 0;
     const bool bindCacheMatches =
         gBindPoseCache.initialized &&
         gBindPoseCache.ped == ped &&
@@ -863,6 +902,11 @@ bool CaptureGtaSaSkeletonPose(
         }
         matchingSkinAtomics = gBindPoseCache.matchingSkinAtomics;
         conflictingBindNodes = gBindPoseCache.conflictingNodes;
+        report.bindPoseSkinBoneCount = gBindPoseCache.skinBoneCount;
+        report.bindPosePaletteMatchCount = gBindPoseCache.paletteMatchCount;
+        report.bindPoseUnmatchedPaletteCount = gBindPoseCache.unmatchedPaletteCount;
+        report.bindPoseInverseFailureCount = gBindPoseCache.inverseFailureCount;
+        report.bindPoseMatrixRejectCount = gBindPoseCache.matrixRejectCount;
     } else {
         Transform pedWorldForBind = pedWorldTransform;
         bool pedWorldForBindValid = hierarchyIsWorldSpace;
@@ -890,13 +934,23 @@ bool CaptureGtaSaSkeletonPose(
                 output,
                 output,
                 &matchingSkinAtomics,
-                &conflictingBindNodes);
+                &conflictingBindNodes,
+                &skinBoneCount,
+                &paletteMatchCount,
+                &unmatchedPaletteCount,
+                &inverseFailureCount,
+                &matrixRejectCount);
         gBindPoseCache.ped = ped;
         gBindPoseCache.clump = ped->m_pRwClump;
         gBindPoseCache.hierarchy = hierarchy;
         gBindPoseCache.nodeCount = hierarchyNodeCount;
         gBindPoseCache.matchingSkinAtomics = matchingSkinAtomics;
         gBindPoseCache.conflictingNodes = conflictingBindNodes;
+        gBindPoseCache.skinBoneCount = skinBoneCount;
+        gBindPoseCache.paletteMatchCount = paletteMatchCount;
+        gBindPoseCache.unmatchedPaletteCount = unmatchedPaletteCount;
+        gBindPoseCache.inverseFailureCount = inverseFailureCount;
+        gBindPoseCache.matrixRejectCount = matrixRejectCount;
         gBindPoseCache.initialized = true;
         gBindPoseCache.valid = output.hanimBindPoseValid;
         if (output.hanimBindPoseValid) {
@@ -909,6 +963,13 @@ bool CaptureGtaSaSkeletonPose(
     report.bindPoseDirectNodeCount = output.hanimBindBoneCount;
     report.bindPoseSkinAtomicCount = matchingSkinAtomics;
     report.bindPoseConflictCount = conflictingBindNodes;
+    if (!bindCacheMatches) {
+        report.bindPoseSkinBoneCount = skinBoneCount;
+        report.bindPosePaletteMatchCount = paletteMatchCount;
+        report.bindPoseUnmatchedPaletteCount = unmatchedPaletteCount;
+        report.bindPoseInverseFailureCount = inverseFailureCount;
+        report.bindPoseMatrixRejectCount = matrixRejectCount;
+    }
     return true;
 }
 

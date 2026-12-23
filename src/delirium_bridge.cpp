@@ -75,9 +75,11 @@ struct DeliriumSession {
     std::array<float, kMaxHAnimNodes * 4 + 3> poseOutput{};
     float metresPerGameUnit = 1.0f;
     std::uint32_t diagnosticFrames = 0;
+    std::uint32_t diagnosticPhysicsSteps = 0;
     float diagnosticElapsed = 0.0f;
     float diagnosticMinDelta = 0.0f;
     float diagnosticMaxDelta = 0.0f;
+    float fixedStepAccumulator = 0.0f;
     bool active = false;
 };
 
@@ -687,18 +689,30 @@ bool AdvanceDeliriumRagdoll(float frameDeltaSeconds, DeliriumPoseFrame& output) 
     if (!gSession.active || !gSession.agent || !gSession.rig || !gSession.world ||
         !std::isfinite(frameDeltaSeconds) || frameDeltaSeconds < 0.0f) return false;
 
-    // Open Delirium's SDK explicitly recommends one fixed 1/60 s step per
-    // host frame when rendering at 60 FPS. Feeding wall-clock deltas through
-    // an accumulator can alternate zero and two LEAD steps, causing visible
-    // stutter even when the game itself is locked to 60 FPS.
+    // Advance at Delirium's fixed 60 Hz regardless of the GTA callback rate.
+    // The latest device log measured about 30 callbacks/s while the game UI
+    // reported 60 FPS, so one step per callback silently halved physics speed.
     constexpr float kFixedStepSeconds = 1.0f / 60.0f;
-    if (gApi.agentStep(gSession.agent, gSession.world, kFixedStepSeconds) < 0) {
-        Log(LastError("Delirium fixed physics step failed"));
-        return false;
+    constexpr float kMaxAccumulatedTime = 0.20f;
+    constexpr std::uint32_t kMaxStepsPerCallback = 12;
+    const float acceptedDelta = std::min(frameDeltaSeconds, kMaxAccumulatedTime);
+    gSession.fixedStepAccumulator = std::min(
+        gSession.fixedStepAccumulator + acceptedDelta, kMaxAccumulatedTime);
+
+    std::uint32_t stepsThisCallback = 0;
+    while (gSession.fixedStepAccumulator + 1.0e-6f >= kFixedStepSeconds &&
+           stepsThisCallback < kMaxStepsPerCallback) {
+        if (gApi.agentStep(gSession.agent, gSession.world, kFixedStepSeconds) < 0) {
+            Log(LastError("Delirium fixed physics step failed"));
+            return false;
+        }
+        gSession.fixedStepAccumulator -= kFixedStepSeconds;
+        ++stepsThisCallback;
+        ++gSession.diagnosticPhysicsSteps;
     }
 
-    // Measure the actual ped-pre-render callback cadence instead of assuming
-    // the game's displayed FPS is also the ragdoll callback frequency.
+    // Measure actual callback and physics rates separately. A 30 Hz callback
+    // should produce approximately two 60 Hz physics steps per callback.
     ++gSession.diagnosticFrames;
     gSession.diagnosticElapsed += frameDeltaSeconds;
     if (gSession.diagnosticFrames == 1) {
@@ -711,13 +725,21 @@ bool AdvanceDeliriumRagdoll(float frameDeltaSeconds, DeliriumPoseFrame& output) 
     if (gSession.diagnosticFrames >= 120 && gSession.diagnosticElapsed > 0.0f) {
         const float observedHz =
             static_cast<float>(gSession.diagnosticFrames) / gSession.diagnosticElapsed;
+        const float physicsHz =
+            static_cast<float>(gSession.diagnosticPhysicsSteps) / gSession.diagnosticElapsed;
+        const float stepsPerCallback =
+            static_cast<float>(gSession.diagnosticPhysicsSteps) /
+            static_cast<float>(gSession.diagnosticFrames);
         Log("Delirium timing: callbacks=" + std::to_string(gSession.diagnosticFrames) +
-            ", fixed physics steps=" + std::to_string(gSession.diagnosticFrames) +
+            ", physics steps=" + std::to_string(gSession.diagnosticPhysicsSteps) +
             ", observed callback rate=" + std::to_string(observedHz) +
-            " Hz, frame delta min/max=" +
+            " Hz, physics rate=" + std::to_string(physicsHz) +
+            " Hz, steps/callback=" + std::to_string(stepsPerCallback) +
+            ", frame delta min/max=" +
             std::to_string(gSession.diagnosticMinDelta * 1000.0f) + "/" +
             std::to_string(gSession.diagnosticMaxDelta * 1000.0f) + " ms.");
         gSession.diagnosticFrames = 0;
+        gSession.diagnosticPhysicsSteps = 0;
         gSession.diagnosticElapsed = 0.0f;
         gSession.diagnosticMinDelta = 0.0f;
         gSession.diagnosticMaxDelta = 0.0f;
