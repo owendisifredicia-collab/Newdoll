@@ -308,9 +308,12 @@ std::int32_t PartForGtaTag(std::int32_t tag) {
         // those unmapped so nm_rig_joints can infer them from the real anchors.
         case BONE_PELVIS: return 7;       // Spine0
         case BONE_SPINE1: return 8;       // Spine1
-        case BONE_UPPERTORSO: return 11;  // Neck
-        // BONE_NECK is the actual head anchor; BONE_HEAD is the jaw.
-        case BONE_NECK: return 12;        // Head
+        // GTA's UpperTorso is the chest anchor. Keep it on Delirium's
+        // Spine3 so clavicles remain children of the chest, as required by
+        // the 21-part rig. BONE_NECK is the available head anchor; BONE_HEAD
+        // is the jaw, not the skull.
+        case BONE_UPPERTORSO: return 10;  // Spine3 / Chest
+        case BONE_NECK: return 12;       // Head (neck joint used as head anchor)
         case BONE_LEFTUPPERTORSO: return 13;
         case BONE_LEFTSHOULDER: return 14;
         case BONE_LEFTELBOW: return 15;
