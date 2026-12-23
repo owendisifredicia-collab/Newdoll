@@ -6,6 +6,7 @@ on:
       - main
       - "port/**"
       - "integration/**"
+      - "fix/**"
   pull_request:
     branches:
       - main
@@ -89,16 +90,16 @@ jobs:
         run: |
           mkdir -p package/THIRD_PARTY_LICENSES
           cp libs/arm64-v8a/libNewdoll.so package/
-          cp third_party/libdelirium_room.so package/
           curl -L --fail --retry 3 \
             https://raw.githubusercontent.com/lucsss86/Open-Delirium-PlusPlus/2ff3653bf97b6edf44e1572fbdea45a8fd4b871c/LICENSE \
             -o package/THIRD_PARTY_LICENSES/Delirium-Physics-GPL-3.0.txt
           cat > package/INSTALL.txt <<'EOF'
-          Newdoll + Open Delirium++ (Android ARM64)
+          Newdoll + Open Delirium++ (Android ARM64) — one-file install
 
-          1. Replace your existing Newdoll AML plugin with libNewdoll.so.
-          2. Put libdelirium_room.so beside libNewdoll.so, or in the AML config
-             directory (the directory where Newdoll.log is written).
+          1. Put only libNewdoll.so in the AML plugin folder.
+          2. Do NOT install a separate libdelirium_room.so. The pinned upstream
+             runtime is embedded in libNewdoll.so and extracted automatically
+             to the AML config directory on first load.
           3. Keep use_delirium_engine=true in Newdoll.ini.
           4. ragdoll_on_death=true activates the ragdoll on player death.
              For a visible live test, set ragdoll_test_mode=true.
@@ -111,8 +112,9 @@ jobs:
 
           Open Delirium++ source pinned at:
           https://github.com/lucsss86/Open-Delirium-PlusPlus/tree/2ff3653bf97b6edf44e1572fbdea45a8fd4b871c
-          See THIRD_PARTY_LICENSES for the upstream GPL-3.0 terms.
+          The upstream GPL-3.0 license is included in THIRD_PARTY_LICENSES.
           EOF
+          test "$(find package -type f -name '*.so' | wc -l)" -eq 1
           (cd package && zip -qr ../Newdoll-OpenDelirium-ARM64.zip .)
 
       - name: Upload ARM64 library
