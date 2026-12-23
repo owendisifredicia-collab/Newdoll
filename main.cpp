@@ -532,16 +532,17 @@ ON_MOD_LOAD()
                 const bool shouldActivateRagdoll =
                     !gPlayerRagdollActive &&
                     (gRagdollTestMode || (gRagdollOnDeath && !ped->IsAlive()));
-                if (shouldActivateRagdoll &&
-                    ActivatePlayerRagdoll(pose, ped->IsAlive())) {
-                    // 'now' was captured at callback entry. Reuse that exact
-                    // timestamp so the first same-frame update cannot produce
-                    // a negative delta after ActivatePlayerRagdoll samples a
-                    // slightly later steady_clock::now().
-                    gLastDeliriumTick = now;
+                bool activatedThisFrame = false;
+                if (shouldActivateRagdoll) {
+                    activatedThisFrame = ActivatePlayerRagdoll(pose, ped->IsAlive());
+                    if (activatedThisFrame) gLastDeliriumTick = now;
                 }
 
-                if (gDeliriumRagdollActive) {
+                // nm_rig_take has just handed the live animation to physics.
+                // Start stepping on the next render callback so its measured
+                // frame delta is a real elapsed interval, not a same-frame
+                // near-zero or negative duration.
+                if (gDeliriumRagdollActive && !activatedThisFrame) {
                     const float frameDelta = std::chrono::duration<float>(
                         now - gLastDeliriumTick).count();
                     gLastDeliriumTick = now;
