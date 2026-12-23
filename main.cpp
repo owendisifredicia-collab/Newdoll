@@ -447,7 +447,7 @@ ON_MOD_LOAD()
                     if (newdoll::WriteGtaSaRagdollPose(
                             ped, pose, gPlayerPhysicsController, gPlayerRagdollCalibration)) {
                         if (!gRagdollWriteBackLogged) {
-                            LogBoth("HAnim ragdoll write-back active: all 19 source bones committed.");
+                            LogBoth("HAnim ragdoll write-back active: all 24 source bones committed.");
                             gRagdollWriteBackLogged = true;
                         }
                     } else {
