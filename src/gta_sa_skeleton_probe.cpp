@@ -468,9 +468,15 @@ bool CaptureGtaSaSkeletonPose(
         const std::int32_t parent = parentByMatrixIndex[index];
         output.hanimParentIndices[index] = parent;
         output.hanimNodeTags[index] = nodeTagByMatrixIndex[index];
-        if (parent >= 0) {
-            if (static_cast<std::size_t>(parent) >= hierarchyNodeCount ||
-                !WorldToLocalTransform(
+        if (parent < -1 ||
+            (parent >= 0 && static_cast<std::size_t>(parent) >= hierarchyNodeCount)) {
+            RecordFailure(report, SkeletonProbeFailure::InvalidHierarchyTopology,
+                          nodeTagByMatrixIndex[index],
+                          static_cast<std::int32_t>(index));
+            return false;
+        }
+        if (hierarchyIsWorldSpace && parent >= 0) {
+            if (!WorldToLocalTransform(
                     nodePedLocal[index],
                     nodePedLocal[static_cast<std::size_t>(parent)],
                     output.hanimLocalTransforms[index])) {
@@ -479,9 +485,12 @@ bool CaptureGtaSaSkeletonPose(
                               static_cast<std::int32_t>(index));
                 return false;
             }
-        } else if (parent == -1) {
-            output.hanimLocalTransforms[index] = nodePedLocal[index];
         } else {
+            // LOCALSPACEMATRICES already stores each node relative to its
+            // parent. Do not remove the parent transform a second time.
+            output.hanimLocalTransforms[index] = nodePedLocal[index];
+        }
+        if (parent < -1) {
             RecordFailure(report, SkeletonProbeFailure::InvalidHierarchyTopology,
                           nodeTagByMatrixIndex[index],
                           static_cast<std::int32_t>(index));
