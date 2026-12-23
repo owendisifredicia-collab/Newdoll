@@ -389,6 +389,39 @@ bool BuildSkeletonPose(
     return true;
 }
 
+namespace {
+
+Vec3 RotatePoint(const Quat& rotation, const Vec3& vector) {
+    const Quat q = Normalize(rotation);
+    const Vec3 qv{q.x, q.y, q.z};
+    const Vec3 cross1{
+        qv.y*vector.z - qv.z*vector.y,
+        qv.z*vector.x - qv.x*vector.z,
+        qv.x*vector.y - qv.y*vector.x
+    };
+    const Vec3 cross2{
+        qv.y*cross1.z - qv.z*cross1.y,
+        qv.z*cross1.x - qv.x*cross1.z,
+        qv.x*cross1.y - qv.y*cross1.x
+    };
+    return {
+        vector.x + 2.0f*(q.w*cross1.x + cross2.x),
+        vector.y + 2.0f*(q.w*cross1.y + cross2.y),
+        vector.z + 2.0f*(q.w*cross1.z + cross2.z)
+    };
+}
+
+Vec3 LocalPointToPed(const Vec3& local, const Transform& frame) {
+    const Vec3 rotated = RotatePoint(frame.rotation, local);
+    return {
+        frame.position.x + rotated.x,
+        frame.position.y + rotated.y,
+        frame.position.z + rotated.z
+    };
+}
+
+} // namespace
+
 bool BuildRagdollBoneBaseTransforms(
     const ActiveRagdollController& controller,
     std::array<Transform, kGtaSaBoneCount>& bones) {
