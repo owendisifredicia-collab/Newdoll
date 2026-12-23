@@ -183,24 +183,11 @@ bool ExtractEmbeddedSdkLibrary(const std::string& directory, std::string& output
 #endif
 
 bool OpenSdkLibrary(const char* configPath) {
-    std::vector<std::string> candidates;
-    if (configPath && *configPath) {
-        candidates.emplace_back(std::string(configPath) + "/libdelirium_room.so");
-    }
     const std::string pluginDir = PluginDirectory();
-    if (!pluginDir.empty()) candidates.emplace_back(pluginDir + "/libdelirium_room.so");
-    candidates.emplace_back("libdelirium_room.so");
-
-    for (const std::string& candidate : candidates) {
-        if (candidate.find('/') != std::string::npos && access(candidate.c_str(), R_OK) != 0) continue;
-        gApi.handle = dlopen(candidate.c_str(), RTLD_NOW | RTLD_LOCAL);
-        if (gApi.handle) {
-            gLibraryPath = candidate;
-            return true;
-        }
-    }
-
 #if defined(__ANDROID__)
+    // Prefer the runtime compiled into this plugin. This makes the one-file
+    // package deterministic even when an older libdelirium_room.so remains
+    // from a previous two-file installation.
     std::vector<std::string> extractionDirectories;
     if (configPath && *configPath) extractionDirectories.emplace_back(configPath);
     if (!pluginDir.empty() &&
@@ -213,15 +200,31 @@ bool OpenSdkLibrary(const char* configPath) {
         gApi.handle = dlopen(embeddedPath.c_str(), RTLD_NOW | RTLD_LOCAL);
         if (gApi.handle) {
             gLibraryPath = embeddedPath + " (embedded in libNewdoll.so)";
-            Log("Embedded Open Delirium++ runtime extracted automatically; no second plugin file is required.");
+            Log("Embedded Open Delirium++ runtime loaded; any external legacy copy is ignored.");
             return true;
         }
         unlink(embeddedPath.c_str());
     }
 #endif
 
+    // Backward compatibility for host tools and older development installs.
+    std::vector<std::string> candidates;
+    if (configPath && *configPath) {
+        candidates.emplace_back(std::string(configPath) + "/libdelirium_room.so");
+    }
+    if (!pluginDir.empty()) candidates.emplace_back(pluginDir + "/libdelirium_room.so");
+    candidates.emplace_back("libdelirium_room.so");
+    for (const std::string& candidate : candidates) {
+        if (candidate.find('/') != std::string::npos && access(candidate.c_str(), R_OK) != 0) continue;
+        gApi.handle = dlopen(candidate.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (gApi.handle) {
+            gLibraryPath = candidate;
+            return true;
+        }
+    }
+
     const char* error = dlerror();
-    Log(std::string("Delirium SDK not loaded. The embedded runtime could not be extracted or loaded.") +
+    Log(std::string("Delirium SDK could not be extracted/loaded from the embedded runtime or a legacy path.") +
         (error ? std::string(" Loader: ") + error : std::string()));
     return false;
 }
