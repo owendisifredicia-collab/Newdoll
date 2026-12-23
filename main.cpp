@@ -65,7 +65,9 @@ float gPhysicsTotalDelta = 0.0f;
 
 void LogBoth(const char* format, ...);
 
-bool ActivatePlayerRagdoll(const newdoll::SkeletonPose& pose)
+bool ActivatePlayerRagdoll(
+    const newdoll::SkeletonPose& pose,
+    bool keepAnimationMuscles)
 {
     if (!gPlayerPhysicsReady || !pose.valid || gPlayerRagdollActive) return false;
 
@@ -87,10 +89,32 @@ bool ActivatePlayerRagdoll(const newdoll::SkeletonPose& pose)
         pose.parts[6].position.z) - 0.08f;
     settings.groundCollision = true;
     settings.bodyCollision = true;
-    settings.muscleMotors = false;
-    settings.positionMuscleStiffness = 0.0f;
-    settings.positionMuscleDamping = 0.0f;
-    settings.maxPositionAcceleration = 0.0f;
+    // A living test ragdoll must keep tracking the current GTA animation pose.
+    // Otherwise every limb loses its joint target at handoff and gravity folds
+    // the whole upper body into a passive mannequin while CJ keeps walking.
+    settings.muscleMotors = keepAnimationMuscles;
+    if (keepAnimationMuscles) {
+        settings.positionMuscleStiffness = 18.0f;
+        settings.positionMuscleDamping = 6.0f;
+        settings.maxPositionAcceleration = 45.0f;
+
+        // Softer rotational motors retain gait/pose while allowing physics to
+        // deflect each segment. Dead-ped ragdolls remain fully passive.
+        for (std::size_t i = 0; i < newdoll::kJointCount; ++i) {
+            auto joint = gPlayerPhysicsController.Joint(i);
+            joint.stiffness = 18.0f;
+            joint.damping = 6.0f;
+            joint.maxAngularAcceleration = 32.0f;
+            if (!gPlayerPhysicsController.SetJoint(i, joint)) {
+                LogBoth("ERROR: Could not configure active-ragdoll muscle joint %u.", static_cast<unsigned>(i));
+                return false;
+            }
+        }
+    } else {
+        settings.positionMuscleStiffness = 0.0f;
+        settings.positionMuscleDamping = 0.0f;
+        settings.maxPositionAcceleration = 0.0f;
+    }
     gPlayerPhysicsController.SetSettings(settings);
 
     auto& pelvis = gPlayerPhysicsController.MutablePart(0);
@@ -101,7 +125,7 @@ bool ActivatePlayerRagdoll(const newdoll::SkeletonPose& pose)
 
     gPlayerRagdollActive = true;
     gRagdollWriteBackLogged = false;
-    LogBoth("ACTIVE RAGDOLL ENGAGED: gravity=%.2f, ground=%.3f, 21 parts, 20 joints, 24 mapped HAnim bones; handoff rest pose calibrated.", settings.gravity.z, settings.groundHeight);
+    LogBoth("ACTIVE RAGDOLL ENGAGED: gravity=%.2f, ground=%.3f, 21 parts, 20 joints, 24 mapped HAnim bones; animation muscles=%s; handoff rest pose calibrated.", settings.gravity.z, settings.groundHeight, keepAnimationMuscles ? "soft-active" : "passive");
     return true;
 }
 
@@ -208,7 +232,9 @@ bool AdvancePersistentPlayerPhysics(
     gLastPlayerPhysicsTick = now;
     gHavePlayerPhysicsTick = true;
 
-    if (!gPlayerRagdollActive &&
+    // Continue sampling the live animation while an alive/test ragdoll is
+    // active. This is what keeps the physics skeleton articulated during gait.
+    if (gPlayerPhysicsController.Settings().muscleMotors &&
         !newdoll::UpdateControllerMuscleTargetsFromSkeletonPose(
             gPlayerPhysicsController, pose, frameDelta)) {
         LogBoth("Persistent player physics paused: invalid animation target pose.");
@@ -452,7 +478,7 @@ ON_MOD_LOAD()
                 const bool shouldActivateRagdoll =
                     !gPlayerRagdollActive &&
                     (gRagdollTestMode || (gRagdollOnDeath && !ped->IsAlive()));
-                if (shouldActivateRagdoll) ActivatePlayerRagdoll(pose);
+                if (shouldActivateRagdoll) ActivatePlayerRagdoll(pose, ped->IsAlive());
 
                 if (gPlayerRagdollActive) {
                     if (newdoll::WriteGtaSaRagdollPose(
