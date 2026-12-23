@@ -47,9 +47,10 @@ struct JointDefinition {
     Vec3 parentAnchor{};
     Vec3 childAnchor{};
     Quat targetRelativeRotation{};
-    float stiffness = 90.0f;
-    float damping = 9.0f;
-    float maxTorque = 180.0f;
+    // Relative angular PD gains (s^-2 and s^-1) and acceleration cap (rad/s^2).
+    float stiffness = 36.0f;
+    float damping = 12.0f;
+    float maxAngularAcceleration = 70.0f;
     float maxAnchorCorrection = 0.25f;
 };
 
@@ -62,6 +63,10 @@ struct ControllerSettings {
     float bodyFriction = 0.25f;
     float linearDamping = 0.025f;
     float angularDamping = 0.04f;
+    // Animation-pose translation servo, critically damped at the defaults.
+    float positionMuscleStiffness = 25.0f;
+    float positionMuscleDamping = 10.0f;
+    float maxPositionAcceleration = 30.0f;
     float maxFrameDelta = 0.10f;
     std::uint32_t maxSubsteps = 8;
     bool groundCollision = true;
@@ -78,8 +83,12 @@ struct StepStats {
     std::uint32_t worstJointIndex = static_cast<std::uint32_t>(kJointCount);
     std::uint32_t worstBodyPartA = static_cast<std::uint32_t>(kPartCount);
     std::uint32_t worstBodyPartB = static_cast<std::uint32_t>(kPartCount);
+    std::uint32_t residualBodyPartA = static_cast<std::uint32_t>(kPartCount);
+    std::uint32_t residualBodyPartB = static_cast<std::uint32_t>(kPartCount);
     float maxJointAnchorError = 0.0f;
     float maxBodyPenetration = 0.0f;
+    float maxResidualBodyPenetration = 0.0f;
+    float maxTargetPositionError = 0.0f;
     bool finite = true;
 };
 
@@ -89,6 +98,8 @@ public:
 
     void Reset();
     bool SetPart(std::size_t index, const BodyPart& part);
+    bool SetPartTargetPosition(std::size_t index, const Vec3& position,
+                               float deltaSeconds = kFixedStep);
     bool SetJoint(std::size_t index, const JointDefinition& joint);
     void SetSettings(const ControllerSettings& settings);
     const ControllerSettings& Settings() const { return settings_; }
@@ -112,12 +123,16 @@ public:
 private:
     void FixedStep(StepStats& stats);
     void ApplyMuscleMotors();
+    void ApplyPositionMuscles();
     void IntegrateBodies();
     void SolveJointAnchors(StepStats& stats);
     void SolveBodyContacts(StepStats& stats);
+    void MeasureBodyContactResidual(StepStats& stats) const;
     void SolveGroundContacts(StepStats& stats);
 
     std::array<BodyPart, kPartCount> parts_{};
+    std::array<Vec3, kPartCount> targetPositions_{};
+    std::array<Vec3, kPartCount> targetVelocities_{};
     std::array<JointDefinition, kJointCount> joints_{};
     std::array<Quat, kJointCount> capturedTargets_{};
     ControllerSettings settings_{};
