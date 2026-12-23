@@ -75,9 +75,16 @@ struct SkeletonPose {
     // Current-frame local transforms for every HAnim matrix node. The parent
     // links are indexed by RpHAnimHierarchy matrix-array index.
     std::array<Transform, kMaxHAnimNodes> hanimLocalTransforms{};
+    // Neutral bind pose reconstructed from RenderWare RpSkin inverse bind
+    // matrices. Helper nodes without skin entries inherit their sampled local
+    // offset from the nearest bound parent, matching the upstream Unity adapter.
+    std::array<Transform, kMaxHAnimNodes> hanimBindLocalTransforms{};
+    std::array<Transform, kGtaSaBoneCount> sourceBindBones{};
     std::array<std::int32_t, kMaxHAnimNodes> hanimParentIndices{};
     std::array<std::int32_t, kMaxHAnimNodes> hanimNodeTags{};
     std::size_t hanimNodeCount = 0;
+    std::size_t hanimBindBoneCount = 0;
+    bool hanimBindPoseValid = false;
     bool hanimMatricesWorldSpace = true;
     bool valid = false;
 };
