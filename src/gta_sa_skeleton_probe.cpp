@@ -647,4 +647,201 @@ bool WriteGtaSaRagdollPose(
     return true;
 }
 
+
+bool WriteGtaSaDeliriumPose(
+    CPed* ped,
+    const SkeletonPose& currentPose,
+    const std::int32_t* rigMatrixIndices,
+    std::size_t rigNodeCount,
+    const Quat* localRotations,
+    std::int32_t hipsRigIndex,
+    const Vec3& hipsPositionMetres,
+    float metresPerGameUnit) {
+    if (!ped || !currentPose.valid || !rigMatrixIndices || !localRotations ||
+        rigNodeCount == 0 || rigNodeCount != currentPose.hanimNodeCount ||
+        rigNodeCount > kMaxHAnimNodes || hipsRigIndex < 0 ||
+        static_cast<std::size_t>(hipsRigIndex) >= rigNodeCount ||
+        !IsFinite(hipsPositionMetres) || !std::isfinite(metresPerGameUnit) ||
+        metresPerGameUnit <= 0.0f || !ped->m_pRwClump) return false;
+
+    HierarchySearch search{};
+    RpClumpForAllAtomics(ped->m_pRwClump, FindSkinHierarchy, &search);
+    RpHAnimHierarchy* hierarchy = search.hierarchy;
+    if (!hierarchy || hierarchy->numNodes <= 0 ||
+        static_cast<std::size_t>(hierarchy->numNodes) != rigNodeCount ||
+        !hierarchy->pNodeInfo || !hierarchy->pMatrixArray) return false;
+
+    RwMatrix* matrices = RpHAnimHierarchyGetMatrixArray(hierarchy);
+    if (!matrices) return false;
+
+    constexpr std::uint32_t kLocalSpaceMatrices = 0x4000u;
+    const bool worldSpace =
+        (static_cast<std::uint32_t>(hierarchy->flags) & kLocalSpaceMatrices) == 0u;
+    if (worldSpace != currentPose.hanimMatricesWorldSpace) return false;
+
+    const auto normalize = [](const Quat& input, Quat& output) {
+        const float norm = std::sqrt(
+            input.x*input.x + input.y*input.y +
+            input.z*input.z + input.w*input.w);
+        if (!std::isfinite(norm) || norm <= 1.0e-6f) return false;
+        output = {input.x/norm, input.y/norm, input.z/norm, input.w/norm};
+        return true;
+    };
+    const auto multiply = [](const Quat& a, const Quat& b) {
+        return Quat{
+            a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
+            a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+            a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w,
+            a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z
+        };
+    };
+    const auto rotate = [&](const Quat& rotation, const Vec3& vector, Vec3& output) {
+        Quat q{};
+        if (!normalize(rotation, q)) return false;
+        const Vec3 qv{q.x, q.y, q.z};
+        const Vec3 cross1{
+            qv.y*vector.z - qv.z*vector.y,
+            qv.z*vector.x - qv.x*vector.z,
+            qv.x*vector.y - qv.y*vector.x
+        };
+        const Vec3 cross2{
+            qv.y*cross1.z - qv.z*cross1.y,
+            qv.z*cross1.x - qv.x*cross1.z,
+            qv.x*cross1.y - qv.y*cross1.x
+        };
+        output = {
+            vector.x + 2.0f*(q.w*cross1.x + cross2.x),
+            vector.y + 2.0f*(q.w*cross1.y + cross2.y),
+            vector.z + 2.0f*(q.w*cross1.z + cross2.z)
+        };
+        return IsFinite(output);
+    };
+    const auto compose = [&](const Transform& parent, const Transform& local, Transform& world) {
+        Quat parentRotation{}, localRotation{};
+        if (!normalize(parent.rotation, parentRotation) ||
+            !normalize(local.rotation, localRotation)) return false;
+        Vec3 offset{};
+        if (!rotate(parentRotation, local.position, offset)) return false;
+        world.position = {
+            parent.position.x + offset.x,
+            parent.position.y + offset.y,
+            parent.position.z + offset.z
+        };
+        world.rotation = multiply(parentRotation, localRotation);
+        return IsFinite(world.position) &&
+            std::isfinite(world.rotation.x) && std::isfinite(world.rotation.y) &&
+            std::isfinite(world.rotation.z) && std::isfinite(world.rotation.w);
+    };
+
+    std::array<Transform, kMaxHAnimNodes> localTargets{};
+    std::array<Transform, kMaxHAnimNodes> worldTargets{};
+    std::array<bool, kMaxHAnimNodes> seen{};
+    for (std::size_t rigIndex = 0; rigIndex < rigNodeCount; ++rigIndex) {
+        const std::int32_t matrixIndex = rigMatrixIndices[rigIndex];
+        if (matrixIndex < 0 || static_cast<std::size_t>(matrixIndex) >= rigNodeCount ||
+            seen[static_cast<std::size_t>(matrixIndex)]) return false;
+        const std::size_t node = static_cast<std::size_t>(matrixIndex);
+        const std::int32_t parent = currentPose.hanimParentIndices[node];
+        if (parent < -1 || (parent >= 0 &&
+            (static_cast<std::size_t>(parent) >= rigNodeCount || !seen[static_cast<std::size_t>(parent)]))) {
+            return false;
+        }
+
+        Transform local = currentPose.hanimLocalTransforms[node];
+        if (!IsFinite(local.position) || !IsFinite(local.rotation) ||
+            !normalize(localRotations[rigIndex], local.rotation)) return false;
+        localTargets[node] = local;
+        if (parent < 0) {
+            worldTargets[node] = local;
+        } else if (!compose(worldTargets[static_cast<std::size_t>(parent)], local, worldTargets[node])) {
+            return false;
+        }
+        seen[node] = true;
+    }
+
+    const std::size_t hipsNode = static_cast<std::size_t>(rigMatrixIndices[hipsRigIndex]);
+    const Vec3 hipsPositionGameUnits{
+        hipsPositionMetres.x / metresPerGameUnit,
+        hipsPositionMetres.y / metresPerGameUnit,
+        hipsPositionMetres.z / metresPerGameUnit
+    };
+    if (!IsFinite(hipsPositionGameUnits)) return false;
+    const std::int32_t hipsParent = currentPose.hanimParentIndices[hipsNode];
+    if (hipsParent < 0) {
+        localTargets[hipsNode].position = hipsPositionGameUnits;
+    } else {
+        const Transform& parentWorld = worldTargets[static_cast<std::size_t>(hipsParent)];
+        Quat parentRotation{};
+        if (!normalize(parentWorld.rotation, parentRotation)) return false;
+        const Quat inverseParent{-parentRotation.x,-parentRotation.y,-parentRotation.z,parentRotation.w};
+        const Vec3 delta{
+            hipsPositionGameUnits.x-parentWorld.position.x,
+            hipsPositionGameUnits.y-parentWorld.position.y,
+            hipsPositionGameUnits.z-parentWorld.position.z
+        };
+        if (!rotate(inverseParent, delta, localTargets[hipsNode].position)) return false;
+    }
+
+    // Rebuild the complete hierarchy after moving the physics root. All
+    // unmapped helper nodes keep their original local translation, while each
+    // node's local rotation comes from nm_rig_pose.
+    for (std::size_t rigIndex = 0; rigIndex < rigNodeCount; ++rigIndex) {
+        const std::size_t node = static_cast<std::size_t>(rigMatrixIndices[rigIndex]);
+        const std::int32_t parent = currentPose.hanimParentIndices[node];
+        if (parent < 0) worldTargets[node] = localTargets[node];
+        else if (!compose(worldTargets[static_cast<std::size_t>(parent)], localTargets[node], worldTargets[node])) {
+            return false;
+        }
+    }
+
+    Transform pedWorld{};
+    if (worldSpace) {
+        const CMatrix* pedMatrix = ped->GetMatrix();
+        if (!pedMatrix) return false;
+        RwMatrix rw{};
+        rw.right = {pedMatrix->right.x,pedMatrix->right.y,pedMatrix->right.z};
+        rw.up = {pedMatrix->up.x,pedMatrix->up.y,pedMatrix->up.z};
+        rw.at = {pedMatrix->at.x,pedMatrix->at.y,pedMatrix->at.z};
+        rw.pos = {pedMatrix->pos.x,pedMatrix->pos.y,pedMatrix->pos.z};
+        SkeletonProbeFailure failure = SkeletonProbeFailure::None;
+        if (!MatrixToTransform(rw, pedWorld, failure)) return false;
+    }
+
+    const auto toMatrix = [&](const Transform& transform, RwMatrix& matrix) {
+        if (!IsFinite(transform.position)) return false;
+        Quat q{};
+        if (!normalize(transform.rotation, q)) return false;
+        const float xx=q.x*q.x, yy=q.y*q.y, zz=q.z*q.z;
+        const float xy=q.x*q.y, xz=q.x*q.z, yz=q.y*q.z;
+        const float wx=q.w*q.x, wy=q.w*q.y, wz=q.w*q.z;
+        matrix.right = {1.0f-2.0f*(yy+zz),2.0f*(xy+wz),2.0f*(xz-wy)};
+        matrix.up = {2.0f*(xy-wz),1.0f-2.0f*(xx+zz),2.0f*(yz+wx)};
+        matrix.at = {2.0f*(xz+wy),2.0f*(yz-wx),1.0f-2.0f*(xx+yy)};
+        matrix.pos = {transform.position.x,transform.position.y,transform.position.z};
+        matrix.flags = (matrix.flags & ~0x20003u) | 0x3u;
+        return IsFinite(matrix.right) && IsFinite(matrix.up) &&
+               IsFinite(matrix.at) && IsFinite(matrix.pos);
+    };
+
+    std::array<RwMatrix,kMaxHAnimNodes> staged{};
+    for (std::size_t rigIndex = 0; rigIndex < rigNodeCount; ++rigIndex) {
+        const std::size_t node = static_cast<std::size_t>(rigMatrixIndices[rigIndex]);
+        Transform target = worldSpace ? worldTargets[node] : localTargets[node];
+        if (worldSpace) {
+            Transform worldTarget{};
+            if (!compose(pedWorld, target, worldTarget)) return false;
+            target = worldTarget;
+        }
+        RwMatrix candidate = matrices[node];
+        if (!toMatrix(target, candidate)) return false;
+        staged[node] = candidate;
+    }
+
+    // Commit only after every node has passed hierarchy and matrix validation.
+    for (std::size_t node = 0; node < rigNodeCount; ++node) {
+        matrices[node] = staged[node];
+    }
+    return true;
+}
+
 } // namespace newdoll
