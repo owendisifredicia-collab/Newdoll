@@ -230,6 +230,7 @@ void ActiveRagdollController::Reset() {
         targetPositions_[i] = parts_[i].transform.position;
         targetGoalPositions_[i] = parts_[i].transform.position;
         targetVelocities_[i] = {};
+        targetInterpolationRemaining_[i] = 0.0f;
     }
     CaptureTargetPose();
 }
@@ -247,6 +248,7 @@ bool ActiveRagdollController::SetPart(std::size_t index, const BodyPart& part) {
     targetPositions_[index] = parts_[index].transform.position;
     targetGoalPositions_[index] = parts_[index].transform.position;
     targetVelocities_[index] = {};
+    targetInterpolationRemaining_[index] = 0.0f;
     return true;
 }
 
@@ -258,10 +260,18 @@ bool ActiveRagdollController::SetPartTargetPosition(
     Vec3 velocity{};
     if (deltaSeconds > kEpsilon) {
         velocity = Mul(Sub(position, targetPositions_[index]), 1.0f / deltaSeconds);
-        velocity = ClampMagnitude(velocity, 24.0f);
+        velocity = ClampMagnitude(velocity, 36.0f);
+        targetGoalPositions_[index] = position;
+        targetVelocities_[index] = velocity;
+        targetInterpolationRemaining_[index] = deltaSeconds;
+    } else {
+        // With no elapsed render time there is no interval to interpolate.
+        // Move the sample target directly, without injecting an impulse.
+        targetPositions_[index] = position;
+        targetGoalPositions_[index] = position;
+        targetVelocities_[index] = {};
+        targetInterpolationRemaining_[index] = 0.0f;
     }
-    targetGoalPositions_[index] = position;
-    targetVelocities_[index] = velocity;
     return true;
 }
 
@@ -402,16 +412,27 @@ void ActiveRagdollController::AdvancePositionTargets() {
     for (std::size_t i = 0; i < kPartCount; ++i) {
         const Vec3 remaining = Sub(targetGoalPositions_[i], targetPositions_[i]);
         const float distance = Length(remaining);
-        const float speed = Length(targetVelocities_[i]);
-        if (distance <= kEpsilon || speed <= kEpsilon) continue;
-
-        const float stepDistance = speed * kFixedStep;
-        if (distance <= stepDistance) {
-            targetPositions_[i] = targetGoalPositions_[i];
+        if (distance <= kEpsilon) {
+            // Keep feed-forward velocity through the sampled interval; stop it
+            // only on a later step after that interval has elapsed.
+            if (targetInterpolationRemaining_[i] <= kEpsilon) {
+                targetVelocities_[i] = {};
+            }
         } else {
-            targetPositions_[i] = Add(
-                targetPositions_[i], Mul(targetVelocities_[i], kFixedStep));
+            const float speed = Length(targetVelocities_[i]);
+            if (speed > kEpsilon) {
+                const float stepDistance = speed * kFixedStep;
+                if (distance <= stepDistance) {
+                    targetPositions_[i] = targetGoalPositions_[i];
+                } else {
+                    targetPositions_[i] = Add(
+                        targetPositions_[i], Mul(targetVelocities_[i], kFixedStep));
+                }
+            }
         }
+
+        targetInterpolationRemaining_[i] = std::max(
+            0.0f, targetInterpolationRemaining_[i] - kFixedStep);
     }
 }
 
