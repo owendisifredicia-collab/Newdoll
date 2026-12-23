@@ -913,16 +913,20 @@ const char* GtaSaBoneName(std::int32_t boneTag) {
         case BONE_RIGHTSHOULDER: return "RightShoulder";
         case BONE_RIGHTELBOW: return "RightElbow";
         case BONE_RIGHTWRIST: return "RightWrist";
+        case BONE_RIGHTHAND: return "RightHand";
         case BONE_LEFTUPPERTORSO: return "LeftUpperTorso";
         case BONE_LEFTSHOULDER: return "LeftShoulder";
         case BONE_LEFTELBOW: return "LeftElbow";
         case BONE_LEFTWRIST: return "LeftWrist";
+        case BONE_LEFTHAND: return "LeftHand";
         case BONE_LEFTHIP: return "LeftHip";
         case BONE_LEFTKNEE: return "LeftKnee";
         case BONE_LEFTANKLE: return "LeftAnkle";
+        case BONE_LEFTFOOT: return "LeftFoot";
         case BONE_RIGHTHIP: return "RightHip";
         case BONE_RIGHTKNEE: return "RightKnee";
         case BONE_RIGHTANKLE: return "RightAnkle";
+        case BONE_RIGHTFOOT: return "RightFoot";
         default: return "Unknown";
     }
 }
