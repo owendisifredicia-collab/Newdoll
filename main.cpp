@@ -515,6 +515,15 @@ ON_MOD_LOAD()
                 return;
             }
 
+            if (logPoseSample && gUseDeliriumEngine) {
+                LogBoth(
+                    "HAnim neutral bind pose %s: direct RpSkin nodes=%u, skin atomics=%u, conflicting bind nodes=%u.",
+                    pose.hanimBindPoseValid ? "READY" : "UNAVAILABLE",
+                    static_cast<unsigned>(diagnostics.bindPoseDirectNodeCount),
+                    static_cast<unsigned>(diagnostics.bindPoseSkinAtomicCount),
+                    static_cast<unsigned>(diagnostics.bindPoseConflictCount));
+            }
+
             if (gPersistentPhysics || gUseDeliriumEngine) {
                 if (gPersistentPhysics && !gDeliriumRagdollActive) {
                     AdvancePersistentPlayerPhysics(ped, pose, now);
