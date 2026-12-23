@@ -389,6 +389,67 @@ bool BuildSkeletonPose(
     return true;
 }
 
+bool BuildRagdollBoneBaseTransforms(
+    const ActiveRagdollController& controller,
+    std::array<Transform, kGtaSaBoneCount>& bones) {
+    if (!controller.IsFinite()) return false;
+    bones = {};
+    bones[0] = controller.Part(0).transform;
+
+    const auto jointCentre = [&](std::size_t jointIndex, Vec3& centre) {
+        if (jointIndex >= kJointCount) return false;
+        const JointDefinition& joint = controller.Joint(jointIndex);
+        if (joint.parent >= kPartCount || joint.child >= kPartCount) return false;
+        const Vec3 parentPoint = LocalPointToPed(
+            joint.parentAnchor, controller.Part(joint.parent).transform);
+        const Vec3 childPoint = LocalPointToPed(
+            joint.childAnchor, controller.Part(joint.child).transform);
+        centre = {
+            0.5f*(parentPoint.x + childPoint.x),
+            0.5f*(parentPoint.y + childPoint.y),
+            0.5f*(parentPoint.z + childPoint.z)
+        };
+        return IsFinite(centre);
+    };
+    const auto setJointBone = [&](std::size_t boneIndex,
+                                  std::size_t jointIndex,
+                                  std::size_t orientationPart) {
+        if (boneIndex >= bones.size() || orientationPart >= kPartCount) return false;
+        Vec3 centre{};
+        if (!jointCentre(jointIndex, centre)) return false;
+        bones[boneIndex].position = centre;
+        bones[boneIndex].rotation =
+            controller.Part(orientationPart).transform.rotation;
+        return IsValidTransform(bones[boneIndex]);
+    };
+
+    if (!setJointBone(1, 6, 7)  ||
+        !setJointBone(2, 8, 8)  ||
+        !setJointBone(3, 10, 10) ||
+        !setJointBone(4, 11, 11)) {
+        return false;
+    }
+    bones[5] = controller.Part(12).transform;
+
+    if (!setJointBone(6, 16, 17) ||
+        !setJointBone(7, 17, 18) ||
+        !setJointBone(8, 18, 19) ||
+        !setJointBone(9, 19, 20) ||
+        !setJointBone(10, 12, 13) ||
+        !setJointBone(11, 13, 14) ||
+        !setJointBone(12, 14, 15) ||
+        !setJointBone(13, 15, 16) ||
+        !setJointBone(14, 0, 1)  ||
+        !setJointBone(15, 1, 2)  ||
+        !setJointBone(16, 2, 3)  ||
+        !setJointBone(17, 3, 4)  ||
+        !setJointBone(18, 4, 5)  ||
+        !setJointBone(19, 5, 6)) {
+        return false;
+    }
+    return IsValidTransform(bones[0]);
+}
+
 struct BodyGeometryProfile {
     float radius;
     float massKg;
