@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - "port/**"
+      - "integration/**"
   pull_request:
     branches:
       - main
@@ -23,8 +24,8 @@ jobs:
       - name: Build controller tests
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic \
-            src/active_ragdoll.cpp tests/core_test.cpp \
-            -o newdoll-core-test
+            src/active_ragdoll.cpp src/delirium_bridge.cpp tests/core_test.cpp \
+            -ldl -o newdoll-core-test
           g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic \
             src/active_ragdoll.cpp src/skeleton_bridge.cpp tests/skeleton_bridge_test.cpp \
             -o newdoll-skeleton-test
@@ -60,6 +61,18 @@ jobs:
           git clone --filter=blob:none https://github.com/AndroidModLoader/aml-psdk.git deps/aml-psdk
           git -C deps/aml-psdk checkout bab55f8278a897785d7a34cf4a1d6e2b4f66a906
 
+      - name: Fetch pinned Open Delirium++ Android ARM64 runtime
+        run: |
+          mkdir -p libs/arm64-v8a
+          curl -L --fail --retry 3 \
+            https://raw.githubusercontent.com/lucsss86/Open-Delirium-PlusPlus/2ff3653bf97b6edf44e1572fbdea45a8fd4b871c/SDK/bin/android/libdelirium_room.so \
+            -o libs/arm64-v8a/libdelirium_room.so
+          echo "7a385443198e25299c5c09c68e91d1414e20439066c8aab8ad4f6a1ef6e80864  libs/arm64-v8a/libdelirium_room.so" | sha256sum --check -
+          readelf -h libs/arm64-v8a/libdelirium_room.so | grep -q "AArch64"
+          for symbol in nm_version nm_core_version nm_number_schema nm_numbers_are_provisional nm_unlock_own nm_own_character nm_init_character nm_rig_joints nm_rig_check nm_rig_create nm_rig_take nm_rig_pose; do
+            nm -D --defined-only libs/arm64-v8a/libdelirium_room.so | grep -q " $symbol$" || { echo "Missing Delirium SDK export: $symbol"; exit 1; }
+          done
+
       - name: Build ARM64 plugin
         run: |
           ndk-build NDK_PROJECT_PATH=. \
@@ -72,9 +85,46 @@ jobs:
           test -s libs/arm64-v8a/libNewdoll.so
           file libs/arm64-v8a/libNewdoll.so
 
+      - name: Assemble combined Newdoll + Delirium package
+        run: |
+          mkdir -p package/THIRD_PARTY_LICENSES
+          cp libs/arm64-v8a/libNewdoll.so package/
+          cp libs/arm64-v8a/libdelirium_room.so package/
+          curl -L --fail --retry 3 \
+            https://raw.githubusercontent.com/lucsss86/Open-Delirium-PlusPlus/2ff3653bf97b6edf44e1572fbdea45a8fd4b871c/LICENSE \
+            -o package/THIRD_PARTY_LICENSES/Delirium-Physics-GPL-3.0.txt
+          cat > package/INSTALL.txt <<'EOF'
+          Newdoll + Open Delirium++ (Android ARM64)
+
+          1. Replace your existing Newdoll AML plugin with libNewdoll.so.
+          2. Put libdelirium_room.so beside libNewdoll.so, or in the AML config
+             directory (the directory where Newdoll.log is written).
+          3. Keep use_delirium_engine=true in Newdoll.ini.
+          4. ragdoll_on_death=true activates the ragdoll on player death.
+             For a visible live test, set ragdoll_test_mode=true.
+
+          This package uses the upstream no-game SDK profile and provisional
+          physics-number replacements. It does not contain GTA IV game files.
+          The current Newdoll adapter provides a local flat floor only; it does
+          not yet convert the GTA SA world, vehicles, or moving objects into
+          Delirium collision geometry.
+
+          Open Delirium++ source pinned at:
+          https://github.com/lucsss86/Open-Delirium-PlusPlus/tree/2ff3653bf97b6edf44e1572fbdea45a8fd4b871c
+          See THIRD_PARTY_LICENSES for the upstream GPL-3.0 terms.
+          EOF
+          (cd package && zip -qr ../Newdoll-OpenDelirium-ARM64.zip .)
+
       - name: Upload ARM64 library
         uses: actions/upload-artifact@v4
         with:
           name: Newdoll-AML-ARM64
           path: libs/arm64-v8a/libNewdoll.so
+          if-no-files-found: error
+
+      - name: Upload combined package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Newdoll-OpenDelirium-ARM64
+          path: Newdoll-OpenDelirium-ARM64.zip
           if-no-files-found: error
