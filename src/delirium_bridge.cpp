@@ -16,9 +16,6 @@
 #include <aml-psdk/game_sa/engine/World.h>
 #include <aml-psdk/game_sa/entity/Ped.h>
 #endif
-#if defined(__ANDROID__)
-#include <aml-psdk/game_sa/engine/World.h>
-#endif
 #include <utility>
 #include <vector>
 #include <sys/stat.h>
@@ -99,7 +96,6 @@ struct DeliriumSession {
     float diagnosticMinDelta = 0.0f;
     float diagnosticMaxDelta = 0.0f;
     float fixedStepAccumulator = 0.0f;
-    float terrainUpdateTimer = 0.0f;
     Vec3 lastTerrainPedPosition{};
     Vec3 lastTerrainRight{};
     std::array<Vec3, 81> terrainLastHits{};
@@ -878,9 +874,7 @@ bool StartDeliriumRagdoll(CPed* ped, const SkeletonPose& pose, bool followAnimat
         return false;
     }
     const bool initialTerrainReady = UpdateTerrainPatch(ped, true);
-    const float fallbackFloorZ = floorZ -
-        ((gApi.worldSetMesh && initialTerrainReady) ? 2.5f :
-         (gApi.worldSetMesh ? 2.5f : 0.0f));
+    const float fallbackFloorZ = floorZ - (gApi.worldSetMesh ? 2.5f : 0.0f);
     if (gApi.worldAddFloor(gSession.world, 0.0f, 0.0f, fallbackFloorZ, 10.0f) < 0) {
         Log(LastError("Delirium safety floor creation failed"));
         DestroySession();
