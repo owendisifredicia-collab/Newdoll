@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -11,6 +12,10 @@
 #include <fcntl.h>
 #include <link.h>
 #include <string>
+#if defined(__ANDROID__)
+#include <aml-psdk/game_sa/engine/World.h>
+#include <aml-psdk/game_sa/entity/Ped.h>
+#endif
 #if defined(__ANDROID__)
 #include <aml-psdk/game_sa/engine/World.h>
 #endif
@@ -96,7 +101,13 @@ struct DeliriumSession {
     float fixedStepAccumulator = 0.0f;
     float terrainUpdateTimer = 0.0f;
     Vec3 lastTerrainPedPosition{};
+    Vec3 lastTerrainRight{};
+    std::array<Vec3, 81> terrainLastHits{};
+    std::array<bool, 81> terrainHasLastHit{};
     bool haveLastTerrainPedPosition = false;
+    bool haveLastTerrainRight = false;
+    bool haveTerrainLastUpdate = false;
+    std::chrono::steady_clock::time_point terrainLastUpdate{};
     bool terrainMeshReady = false;
     bool terrainFrozen = false;
     bool poseHistoryValid = false;
@@ -291,6 +302,17 @@ Quat Normalize(const Quat& q) {
     const float n = std::sqrt(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w);
     if (!std::isfinite(n) || n < 1.0e-6f) return {};
     return {q.x/n, q.y/n, q.z/n, q.w/n};
+}
+
+Quat NlerpShortest(Quat a, Quat b, float t) {
+    const float dot = a.x*b.x + a.y*b.y + a.z*b.z + a.w*b.w;
+    if (dot < 0.0f) b = {-b.x, -b.y, -b.z, -b.w};
+    return Normalize({
+        a.x + (b.x-a.x)*t,
+        a.y + (b.y-a.y)*t,
+        a.z + (b.z-a.z)*t,
+        a.w + (b.w-a.w)*t
+    });
 }
 
 Quat Multiply(const Quat& a, const Quat& b) {
@@ -529,6 +551,185 @@ bool BuildCurrentRigFrames(
     }
     return true;
 }
+
+#if defined(__ANDROID__)
+float Dot3(const Vec3& a, const Vec3& b) {
+    return a.x*b.x + a.y*b.y + a.z*b.z;
+}
+
+bool NormalizeAxis(const CVector& input, Vec3& output) {
+    const float lengthSq = input.x*input.x + input.y*input.y + input.z*input.z;
+    if (!std::isfinite(lengthSq) || lengthSq < 1.0e-6f) return false;
+    const float inverseLength = 1.0f / std::sqrt(lengthSq);
+    output = {input.x*inverseLength, input.y*inverseLength, input.z*inverseLength};
+    return IsFinite(output);
+}
+
+bool UpdateTerrainPatch(CPed* ped, bool force) {
+    if (!ped || !gSession.world || !gApi.worldSetMesh) return false;
+    if (!force && !gSession.active) return false;
+
+    const CMatrix* pedMatrix = ped->GetMatrix();
+    if (!pedMatrix) return false;
+
+    Vec3 right{}, forward{}, up{};
+    if (!NormalizeAxis(pedMatrix->right, right) ||
+        !NormalizeAxis(pedMatrix->up, forward) ||
+        !NormalizeAxis(pedMatrix->at, up)) return false;
+
+    const CVector& pedPosition = ped->GetPosition();
+    const Vec3 origin{pedPosition.x, pedPosition.y, pedPosition.z};
+    if (!IsFinite(origin)) return false;
+
+    const float scale = gSession.metresPerGameUnit;
+    if (!std::isfinite(scale) || scale <= 0.0f) return false;
+
+    if (!force) {
+        float comPosition[3]{}, comVelocity[3]{};
+        const bool haveComVelocity = gApi.agentGetCom &&
+            gApi.agentGetCom(gSession.agent, comPosition, comVelocity) >= 0;
+        const float speed = haveComVelocity
+            ? std::sqrt(comVelocity[0]*comVelocity[0] +
+                        comVelocity[1]*comVelocity[1] +
+                        comVelocity[2]*comVelocity[2])
+            : 0.0f;
+        const bool fallen = gApi.agentHasFallen && gApi.agentHasFallen(gSession.agent) > 0;
+        if (gSession.terrainFrozen) {
+            if (!haveComVelocity || speed < 0.30f) return true;
+            gSession.terrainFrozen = false;
+        } else if (fallen && (!haveComVelocity || speed < 0.18f)) {
+            gSession.terrainFrozen = true;
+            Log("Delirium terrain patch frozen: fallen body is nearly still; keeping its support geometry fixed.");
+            return true;
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        const float elapsed = gSession.haveTerrainLastUpdate
+            ? std::chrono::duration<float>(now-gSession.terrainLastUpdate).count() : 1.0f;
+        const Vec3 movement{
+            origin.x-gSession.lastTerrainPedPosition.x,
+            origin.y-gSession.lastTerrainPedPosition.y,
+            origin.z-gSession.lastTerrainPedPosition.z
+        };
+        const float movedSq = Dot3(movement,movement);
+        const float facingDot = gSession.haveLastTerrainRight
+            ? Dot3(right,gSession.lastTerrainRight) : -1.0f;
+        const bool moved = !gSession.haveLastTerrainPedPosition || movedSq >= 0.20f*0.20f;
+        const bool turned = !gSession.haveLastTerrainRight || facingDot < 0.9848f;
+        if (!moved && !turned && elapsed < 0.18f) return true;
+    }
+
+    constexpr std::size_t kSide = 9;
+    constexpr std::size_t kVertexCount = kSide*kSide;
+    constexpr float kSpacingMetres = 0.75f;
+    constexpr float kHalfExtentMetres = 3.0f;
+    constexpr float kRayHalfHeightMetres = 3.5f;
+    constexpr float kMaxCellHeightDifference = 0.55f;
+    std::array<float,kVertexCount*3> vertices{};
+    std::array<bool,kVertexCount> valid{};
+    const float spacingGame = kSpacingMetres/scale;
+    const float halfGame = kHalfExtentMetres/scale;
+    const float rayHeightGame = kRayHalfHeightMetres/scale;
+
+    for (std::size_t row=0; row<kSide; ++row) {
+        for (std::size_t column=0; column<kSide; ++column) {
+            const std::size_t index=row*kSide+column;
+            const float localX=-halfGame+static_cast<float>(column)*spacingGame;
+            const float localY=-halfGame+static_cast<float>(row)*spacingGame;
+            const CVector rayStart(
+                origin.x+right.x*localX+forward.x*localY,
+                origin.y+right.y*localX+forward.y*localY,
+                origin.z+rayHeightGame);
+            CColPoint collision{};
+            CEntity* hitEntity=nullptr;
+            const bool found=CWorld::ProcessVerticalLine(
+                rayStart, origin.z-rayHeightGame, collision, hitEntity,
+                true, true, false, true, false, false, nullptr);
+            Vec3 hit{};
+            if (found) {
+                const CVector& point=collision.GetPosition();
+                hit={point.x,point.y,point.z};
+                gSession.terrainLastHits[index]=hit;
+                gSession.terrainHasLastHit[index]=true;
+            } else if (gSession.terrainHasLastHit[index]) {
+                hit=gSession.terrainLastHits[index];
+                const float dx=hit.x-rayStart.x;
+                const float dy=hit.y-rayStart.y;
+                const float maxReuse=spacingGame*1.5f;
+                if (dx*dx+dy*dy>maxReuse*maxReuse) {
+                    gSession.terrainHasLastHit[index]=false;
+                    continue;
+                }
+            } else {
+                continue;
+            }
+
+            const Vec3 delta{hit.x-origin.x,hit.y-origin.y,hit.z-origin.z};
+            const Vec3 local{
+                Dot3(delta,right)*scale,
+                Dot3(delta,forward)*scale,
+                Dot3(delta,up)*scale
+            };
+            if (!IsFinite(local)) continue;
+            vertices[index*3+0]=local.x;
+            vertices[index*3+1]=local.y;
+            vertices[index*3+2]=local.z;
+            valid[index]=true;
+        }
+    }
+
+    std::array<std::uint32_t,(kSide-1)*(kSide-1)*6> triangles{};
+    std::size_t triangleCount=0;
+    for (std::size_t row=0; row+1<kSide; ++row) {
+        for (std::size_t column=0; column+1<kSide; ++column) {
+            const std::size_t a=row*kSide+column;
+            const std::size_t b=a+1;
+            const std::size_t c=a+kSide;
+            const std::size_t d=c+1;
+            if (!valid[a] || !valid[b] || !valid[c] || !valid[d]) continue;
+            const float minZ=std::min({vertices[a*3+2],vertices[b*3+2],
+                                       vertices[c*3+2],vertices[d*3+2]});
+            const float maxZ=std::max({vertices[a*3+2],vertices[b*3+2],
+                                       vertices[c*3+2],vertices[d*3+2]});
+            if (maxZ-minZ>kMaxCellHeightDifference) continue;
+            // CCW when seen from above: normals face +Z (the solver's up axis).
+            triangles[triangleCount++]=static_cast<std::uint32_t>(a);
+            triangles[triangleCount++]=static_cast<std::uint32_t>(b);
+            triangles[triangleCount++]=static_cast<std::uint32_t>(c);
+            triangles[triangleCount++]=static_cast<std::uint32_t>(b);
+            triangles[triangleCount++]=static_cast<std::uint32_t>(d);
+            triangles[triangleCount++]=static_cast<std::uint32_t>(c);
+        }
+    }
+    const auto now=std::chrono::steady_clock::now();
+    if (triangleCount==0) {
+        if (!gSession.terrainMeshReady) return false;
+        gSession.terrainLastUpdate=now;
+        gSession.haveTerrainLastUpdate=true;
+        return true; // retain the last valid patch rather than replacing it with a hole
+    }
+    const std::int32_t result=gApi.worldSetMesh(
+        gSession.world,0,vertices.data(),static_cast<std::int32_t>(kVertexCount),
+        triangles.data(),static_cast<std::int32_t>(triangleCount/3),nullptr);
+    if (result<0) {
+        Log(LastError("nm_world_set_mesh failed while refreshing GTA ground patch"));
+        return gSession.terrainMeshReady;
+    }
+
+    gSession.terrainMeshReady=true;
+    gSession.lastTerrainPedPosition=origin;
+    gSession.lastTerrainRight=right;
+    gSession.haveLastTerrainPedPosition=true;
+    gSession.haveLastTerrainRight=true;
+    gSession.terrainLastUpdate=now;
+    gSession.haveTerrainLastUpdate=true;
+    return true;
+}
+#else
+bool UpdateTerrainPatch(CPed*, bool) {
+    return false;
+}
+#endif
 
 } // namespace
 
