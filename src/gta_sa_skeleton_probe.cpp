@@ -33,6 +33,10 @@ bool IsFinite(const RwV3d& v) {
     return IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
 }
 
+bool IsFinite(const Vec3& v) {
+    return IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
+}
+
 float Dot(const RwV3d& a, const RwV3d& b) {
     return a.x*b.x + a.y*b.y + a.z*b.z;
 }
