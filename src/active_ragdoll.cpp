@@ -350,7 +350,8 @@ void ActiveRagdollController::IntegrateBodies() {
 }
 
 void ActiveRagdollController::SolveJointAnchors(StepStats& stats) {
-    for (const JointDefinition& joint : joints_) {
+    for (std::size_t jointIndex = 0; jointIndex < kJointCount; ++jointIndex) {
+        const JointDefinition& joint = joints_[jointIndex];
         BodyPart& parent = parts_[joint.parent];
         BodyPart& child = parts_[joint.child];
         if (!parent.enabled || !child.enabled) continue;
@@ -361,6 +362,10 @@ void ActiveRagdollController::SolveJointAnchors(StepStats& stats) {
                                     Rotate(child.transform.rotation, joint.childAnchor));
         Vec3 error = Sub(childPoint, parentPoint);
         const float errorLength = Length(error);
+        if (std::isfinite(errorLength) && errorLength > stats.maxJointAnchorError) {
+            stats.maxJointAnchorError = errorLength;
+            stats.worstJointIndex = static_cast<std::uint32_t>(jointIndex);
+        }
         if (errorLength > joint.maxAnchorCorrection && joint.maxAnchorCorrection > 0.0f) {
             error = Mul(error, joint.maxAnchorCorrection / errorLength);
             ++stats.clampedAnchors;
@@ -437,7 +442,14 @@ void ActiveRagdollController::SolveBodyContacts(StepStats& stats) {
                     break;
                 }
 
-                if (pass == 0) ++stats.bodyContacts;
+                if (pass == 0) {
+                    ++stats.bodyContacts;
+                    if (penetration > stats.maxBodyPenetration) {
+                        stats.maxBodyPenetration = penetration;
+                        stats.worstBodyPartA = static_cast<std::uint32_t>(i);
+                        stats.worstBodyPartB = static_cast<std::uint32_t>(j);
+                    }
+                }
 
                 Vec3 normal{};
                 if (distance > kEpsilon) {
