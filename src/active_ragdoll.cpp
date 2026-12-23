@@ -293,9 +293,9 @@ void ActiveRagdollController::FixedStep(StepStats& stats) {
     if (settings_.muscleMotors) ApplyMuscleMotors();
     IntegrateBodies();
 
-    // Joint anchors and self-collision can push against each other. Iterate
-    // both constraints so collision correction cannot leave a large residual
-    // joint error at the end of the same fixed step.
+    // Joint anchors and self-collision can push against each other. Three
+    // coupled passes keep collision correction from leaving a large residual
+    // joint error at the end of the same fixed step without a heavy solver.
     constexpr std::uint32_t kConstraintIterations = 3;
     for (std::uint32_t iteration = 0; iteration < kConstraintIterations; ++iteration) {
         SolveJointAnchors(stats);
