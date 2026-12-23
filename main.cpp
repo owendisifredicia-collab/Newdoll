@@ -24,6 +24,7 @@ FILE* gLogFile = nullptr;
 bool gLogBoneOrientations = true;
 bool gLogJointAnchors = true;
 bool gLogControllerBinding = true;
+bool gLogSkeletonDiagnostics = false;
 bool gPersistentPhysics = true;
 
 newdoll::ActiveRagdollController gPlayerPhysicsController;
@@ -224,6 +225,7 @@ ON_MOD_LOAD()
     const bool debug = cfg->GetBool("debug", true, "General");
     const bool probePlayerSkeleton =
         cfg->GetBool("probe_player_skeleton", false, "Diagnostics");
+    gLogSkeletonDiagnostics = probePlayerSkeleton;
     gLogBoneOrientations =
         cfg->GetBool("log_bone_orientations", true, "Diagnostics");
     gLogJointAnchors =
@@ -249,7 +251,7 @@ ON_MOD_LOAD()
     LogBoth("Runtime currently uses a ped-local shadow simulation; game matrix write-back is disabled.");
 
     if (probePlayerSkeleton || gPersistentPhysics) {
-        Events::pedPreRenderEvent += [probePlayerSkeleton](CPed* ped) {
+        Events::pedPreRenderEvent += [](CPed* ped) {
             if (!ped || !ped->IsPlayer()) return;
 
             // PreRenderAfterTest has updated the ped's HAnim matrices.
@@ -299,7 +301,7 @@ ON_MOD_LOAD()
                 AdvancePersistentPlayerPhysics(ped, pose, now);
             }
 
-            if (!probePlayerSkeleton || !logPoseSample) return;
+            if (!gLogSkeletonDiagnostics || !logPoseSample) return;
 
             if (!gPersistentPhysics && gLogControllerBinding) {
                 static unsigned int bindingSampleCount = 0;
