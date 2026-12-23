@@ -38,6 +38,11 @@ std::uint32_t gPhysicsSubsteps = 0;
 std::uint32_t gPhysicsPairsTested = 0;
 std::uint32_t gPhysicsContacts = 0;
 std::uint32_t gPhysicsClampedAnchors = 0;
+std::uint32_t gPhysicsWorstJoint = static_cast<std::uint32_t>(newdoll::kJointCount);
+std::uint32_t gPhysicsWorstPartA = static_cast<std::uint32_t>(newdoll::kPartCount);
+std::uint32_t gPhysicsWorstPartB = static_cast<std::uint32_t>(newdoll::kPartCount);
+float gPhysicsMaxJointError = 0.0f;
+float gPhysicsMaxPenetration = 0.0f;
 float gPhysicsMaxPartShift = 0.0f;
 float gPhysicsTotalDelta = 0.0f;
 
@@ -50,6 +55,11 @@ void ResetPhysicsSummary()
     gPhysicsPairsTested = 0;
     gPhysicsContacts = 0;
     gPhysicsClampedAnchors = 0;
+    gPhysicsWorstJoint = static_cast<std::uint32_t>(newdoll::kJointCount);
+    gPhysicsWorstPartA = static_cast<std::uint32_t>(newdoll::kPartCount);
+    gPhysicsWorstPartB = static_cast<std::uint32_t>(newdoll::kPartCount);
+    gPhysicsMaxJointError = 0.0f;
+    gPhysicsMaxPenetration = 0.0f;
     gPhysicsMaxPartShift = 0.0f;
     gPhysicsTotalDelta = 0.0f;
 }
@@ -155,17 +165,31 @@ bool AdvancePersistentPlayerPhysics(
     gPhysicsPairsTested += stats.bodyPairsTested;
     gPhysicsContacts += stats.bodyContacts;
     gPhysicsClampedAnchors += stats.clampedAnchors;
+    if (stats.maxJointAnchorError > gPhysicsMaxJointError) {
+        gPhysicsMaxJointError = stats.maxJointAnchorError;
+        gPhysicsWorstJoint = stats.worstJointIndex;
+    }
+    if (stats.maxBodyPenetration > gPhysicsMaxPenetration) {
+        gPhysicsMaxPenetration = stats.maxBodyPenetration;
+        gPhysicsWorstPartA = stats.worstBodyPartA;
+        gPhysicsWorstPartB = stats.worstBodyPartB;
+    }
     gPhysicsMaxPartShift = std::max(gPhysicsMaxPartShift, maxPartShift);
     gPhysicsTotalDelta += frameDelta;
 
     if (gPhysicsFrameCount >= 120) {
         LogBoth(
-            "Persistent physics summary: frames=%u substeps=%u testedPairs=%u contacts=%u clampedAnchors=%u maxPartShift=%.5f gu avgFrameDelta=%.5f finite=1 controllerRetained=1 matrixWriteBack=0.",
+            "Persistent physics summary: frames=%u substeps=%u testedPairs=%u contacts=%u clampedAnchors=%u worstJoint=%u maxJointError=%.5f gu worstBodyPair=%u-%u maxPenetration=%.5f gu maxPartShift=%.5f gu avgFrameDelta=%.5f finite=1 controllerRetained=1 matrixWriteBack=0.",
             static_cast<unsigned>(gPhysicsFrameCount),
             static_cast<unsigned>(gPhysicsSubsteps),
             static_cast<unsigned>(gPhysicsPairsTested),
             static_cast<unsigned>(gPhysicsContacts),
             static_cast<unsigned>(gPhysicsClampedAnchors),
+            static_cast<unsigned>(gPhysicsWorstJoint),
+            gPhysicsMaxJointError,
+            static_cast<unsigned>(gPhysicsWorstPartA),
+            static_cast<unsigned>(gPhysicsWorstPartB),
+            gPhysicsMaxPenetration,
             gPhysicsMaxPartShift,
             gPhysicsTotalDelta / static_cast<float>(gPhysicsFrameCount)
         );
