@@ -41,8 +41,12 @@ std::uint32_t gPhysicsClampedAnchors = 0;
 std::uint32_t gPhysicsWorstJoint = static_cast<std::uint32_t>(newdoll::kJointCount);
 std::uint32_t gPhysicsWorstPartA = static_cast<std::uint32_t>(newdoll::kPartCount);
 std::uint32_t gPhysicsWorstPartB = static_cast<std::uint32_t>(newdoll::kPartCount);
+std::uint32_t gPhysicsResidualPartA = static_cast<std::uint32_t>(newdoll::kPartCount);
+std::uint32_t gPhysicsResidualPartB = static_cast<std::uint32_t>(newdoll::kPartCount);
 float gPhysicsMaxJointError = 0.0f;
 float gPhysicsMaxPenetration = 0.0f;
+float gPhysicsMaxResidualPenetration = 0.0f;
+float gPhysicsMaxTargetPositionError = 0.0f;
 float gPhysicsMaxPartShift = 0.0f;
 float gPhysicsTotalDelta = 0.0f;
 
@@ -58,8 +62,12 @@ void ResetPhysicsSummary()
     gPhysicsWorstJoint = static_cast<std::uint32_t>(newdoll::kJointCount);
     gPhysicsWorstPartA = static_cast<std::uint32_t>(newdoll::kPartCount);
     gPhysicsWorstPartB = static_cast<std::uint32_t>(newdoll::kPartCount);
+    gPhysicsResidualPartA = static_cast<std::uint32_t>(newdoll::kPartCount);
+    gPhysicsResidualPartB = static_cast<std::uint32_t>(newdoll::kPartCount);
     gPhysicsMaxJointError = 0.0f;
     gPhysicsMaxPenetration = 0.0f;
+    gPhysicsMaxResidualPenetration = 0.0f;
+    gPhysicsMaxTargetPositionError = 0.0f;
     gPhysicsMaxPartShift = 0.0f;
     gPhysicsTotalDelta = 0.0f;
 }
@@ -117,13 +125,6 @@ bool AdvancePersistentPlayerPhysics(
         return true;
     }
 
-    if (!newdoll::UpdateControllerMuscleTargetsFromSkeletonPose(
-            gPlayerPhysicsController, pose)) {
-        LogBoth("Persistent player physics paused: invalid animation target pose.");
-        gHavePlayerPhysicsTick = false;
-        return false;
-    }
-
     float frameDelta = newdoll::kFixedStep;
     if (gHavePlayerPhysicsTick) {
         frameDelta = std::chrono::duration<float>(
@@ -134,6 +135,13 @@ bool AdvancePersistentPlayerPhysics(
     }
     gLastPlayerPhysicsTick = now;
     gHavePlayerPhysicsTick = true;
+
+    if (!newdoll::UpdateControllerMuscleTargetsFromSkeletonPose(
+            gPlayerPhysicsController, pose, frameDelta)) {
+        LogBoth("Persistent player physics paused: invalid animation target pose.");
+        gHavePlayerPhysicsTick = false;
+        return false;
+    }
 
     std::array<newdoll::Vec3, newdoll::kPartCount> before{};
     for (std::size_t i = 0; i < newdoll::kPartCount; ++i) {
@@ -174,12 +182,19 @@ bool AdvancePersistentPlayerPhysics(
         gPhysicsWorstPartA = stats.worstBodyPartA;
         gPhysicsWorstPartB = stats.worstBodyPartB;
     }
+    if (stats.maxResidualBodyPenetration > gPhysicsMaxResidualPenetration) {
+        gPhysicsMaxResidualPenetration = stats.maxResidualBodyPenetration;
+        gPhysicsResidualPartA = stats.residualBodyPartA;
+        gPhysicsResidualPartB = stats.residualBodyPartB;
+    }
+    gPhysicsMaxTargetPositionError = std::max(
+        gPhysicsMaxTargetPositionError, stats.maxTargetPositionError);
     gPhysicsMaxPartShift = std::max(gPhysicsMaxPartShift, maxPartShift);
     gPhysicsTotalDelta += frameDelta;
 
     if (gPhysicsFrameCount >= 120) {
         LogBoth(
-            "Persistent physics summary: frames=%u substeps=%u testedPairs=%u contacts=%u clampedAnchors=%u worstJoint=%u maxJointError=%.5f gu worstBodyPair=%u-%u maxPenetration=%.5f gu maxPartShift=%.5f gu avgFrameDelta=%.5f finite=1 controllerRetained=1 matrixWriteBack=0.",
+            "Persistent physics summary: frames=%u substeps=%u testedPairs=%u contacts=%u clampedAnchors=%u worstJoint=%u maxJointError=%.5f gu worstBodyPair=%u-%u peakPenetration=%.5f gu residualBodyPair=%u-%u residualPenetration=%.5f gu maxTargetPositionError=%.5f gu maxPartShift=%.5f gu avgFrameDelta=%.5f finite=1 controllerRetained=1 matrixWriteBack=0.",
             static_cast<unsigned>(gPhysicsFrameCount),
             static_cast<unsigned>(gPhysicsSubsteps),
             static_cast<unsigned>(gPhysicsPairsTested),
@@ -190,6 +205,10 @@ bool AdvancePersistentPlayerPhysics(
             static_cast<unsigned>(gPhysicsWorstPartA),
             static_cast<unsigned>(gPhysicsWorstPartB),
             gPhysicsMaxPenetration,
+            static_cast<unsigned>(gPhysicsResidualPartA),
+            static_cast<unsigned>(gPhysicsResidualPartB),
+            gPhysicsMaxResidualPenetration,
+            gPhysicsMaxTargetPositionError,
             gPhysicsMaxPartShift,
             gPhysicsTotalDelta / static_cast<float>(gPhysicsFrameCount)
         );
