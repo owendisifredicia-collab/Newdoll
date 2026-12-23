@@ -395,34 +395,36 @@ void ActiveRagdollController::SolveBodyContacts(StepStats& stats) {
     constexpr float kPositionCorrectionPercent = 0.80f;
     constexpr float kMaxPositionCorrectionPerPass = 0.05f;
 
+    // Build the skeleton collision exclusion graph once per fixed step.
+    // Body proxies within two joints of each other overlap by design around
+    // articulated pivots; resolving those contacts fights the same joint chain.
+    bool connected[kPartCount][kPartCount] = {};
+    for (const JointDefinition& joint : joints_) {
+        connected[joint.parent][joint.child] = true;
+        connected[joint.child][joint.parent] = true;
+    }
+
+    bool ignorePair[kPartCount][kPartCount] = {};
+    for (std::size_t i = 0; i < kPartCount; ++i) {
+        for (std::size_t j = i + 1; j < kPartCount; ++j) {
+            ignorePair[i][j] = connected[i][j];
+            if (ignorePair[i][j]) continue;
+            for (std::size_t middle = 0; middle < kPartCount; ++middle) {
+                if (connected[i][middle] && connected[middle][j]) {
+                    ignorePair[i][j] = true;
+                    break;
+                }
+            }
+        }
+    }
+
     for (std::size_t i = 0; i < kPartCount; ++i) {
         BodyPart& a = parts_[i];
         if (!a.enabled) continue;
 
         for (std::size_t j = i + 1; j < kPartCount; ++j) {
             BodyPart& b = parts_[j];
-            if (!b.enabled) continue;
-
-            // Connected neighbours are already constrained by their shared
-            // anchor. Colliding them against one another would fight the joint.
-            bool directlyJointed = false;
-            for (const JointDefinition& joint : joints_) {
-                if ((joint.parent == i && joint.child == j) ||
-                    (joint.parent == j && joint.child == i)) {
-                    directlyJointed = true;
-                    break;
-                }
-            }
-            if (directlyJointed) continue;
-
-            // The proximal left/right thigh capsules intentionally overlap
-            // around the pelvis in the calibrated proxy rig. Treating that
-            // expected anatomical overlap as a contact pushes both hip chains
-            // apart and makes the knee anchors fight the collision solver.
-            // Keep all other non-adjacent body pairs collidable.
-            constexpr std::size_t kLeftThighPart = 1;
-            constexpr std::size_t kRightThighPart = 4;
-            if (i == kLeftThighPart && j == kRightThighPart) continue;
+            if (!b.enabled || ignorePair[i][j]) continue;
 
             ++stats.bodyPairsTested;
 
