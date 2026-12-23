@@ -74,7 +74,10 @@ struct DeliriumSession {
     std::vector<float> restPositions;
     std::array<float, kMaxHAnimNodes * 4 + 3> poseOutput{};
     float metresPerGameUnit = 1.0f;
-    float accumulator = 0.0f;
+    std::uint32_t diagnosticFrames = 0;
+    float diagnosticElapsed = 0.0f;
+    float diagnosticMinDelta = 0.0f;
+    float diagnosticMaxDelta = 0.0f;
     bool active = false;
 };
 
@@ -681,25 +684,41 @@ bool AdvanceDeliriumRagdoll(float frameDeltaSeconds, DeliriumPoseFrame& output) 
     if (!gSession.active || !gSession.agent || !gSession.rig || !gSession.world ||
         !std::isfinite(frameDeltaSeconds) || frameDeltaSeconds < 0.0f) return false;
 
-    // nm_agent_step is a fixed 60 Hz simulation step. Advance enough fixed
-    // steps to cover elapsed wall time; one step per render callback makes
-    // physics run at half speed when GTA renders at 30 FPS.
+    // Open Delirium's SDK explicitly recommends one fixed 1/60 s step per
+    // host frame when rendering at 60 FPS. Feeding wall-clock deltas through
+    // an accumulator can alternate zero and two LEAD steps, causing visible
+    // stutter even when the game itself is locked to 60 FPS.
     constexpr float kFixedStepSeconds = 1.0f / 60.0f;
-    constexpr float kMaximumAccumulatedSeconds = kFixedStepSeconds * 8.0f;
-    const float acceptedFrameDelta = std::min(frameDeltaSeconds, 0.25f);
-    gSession.accumulator = std::min(
-        gSession.accumulator + acceptedFrameDelta,
-        kMaximumAccumulatedSeconds);
-    std::uint32_t steps = 0;
-    while (gSession.accumulator + 1.0e-6f >= kFixedStepSeconds && steps < 8u) {
-        if (gApi.agentStep(gSession.agent, gSession.world, kFixedStepSeconds) < 0) {
-            Log(LastError("Delirium fixed physics step failed"));
-            return false;
-        }
-        gSession.accumulator -= kFixedStepSeconds;
-        ++steps;
+    if (gApi.agentStep(gSession.agent, gSession.world, kFixedStepSeconds) < 0) {
+        Log(LastError("Delirium fixed physics step failed"));
+        return false;
     }
-    if (gSession.accumulator < 0.0f) gSession.accumulator = 0.0f;
+
+    // Measure the actual ped-pre-render callback cadence instead of assuming
+    // the game's displayed FPS is also the ragdoll callback frequency.
+    ++gSession.diagnosticFrames;
+    gSession.diagnosticElapsed += frameDeltaSeconds;
+    if (gSession.diagnosticFrames == 1) {
+        gSession.diagnosticMinDelta = frameDeltaSeconds;
+        gSession.diagnosticMaxDelta = frameDeltaSeconds;
+    } else {
+        gSession.diagnosticMinDelta = std::min(gSession.diagnosticMinDelta, frameDeltaSeconds);
+        gSession.diagnosticMaxDelta = std::max(gSession.diagnosticMaxDelta, frameDeltaSeconds);
+    }
+    if (gSession.diagnosticFrames >= 120 && gSession.diagnosticElapsed > 0.0f) {
+        const float observedHz =
+            static_cast<float>(gSession.diagnosticFrames) / gSession.diagnosticElapsed;
+        Log("Delirium timing: callbacks=" + std::to_string(gSession.diagnosticFrames) +
+            ", fixed physics steps=" + std::to_string(gSession.diagnosticFrames) +
+            ", observed callback rate=" + std::to_string(observedHz) +
+            " Hz, frame delta min/max=" +
+            std::to_string(gSession.diagnosticMinDelta * 1000.0f) + "/" +
+            std::to_string(gSession.diagnosticMaxDelta * 1000.0f) + " ms.");
+        gSession.diagnosticFrames = 0;
+        gSession.diagnosticElapsed = 0.0f;
+        gSession.diagnosticMinDelta = 0.0f;
+        gSession.diagnosticMaxDelta = 0.0f;
+    }
 
     const std::int32_t hipsIndex = gApi.rigPose(gSession.rig, gSession.agent, gSession.poseOutput.data());
     if (hipsIndex < 0 || static_cast<std::size_t>(hipsIndex) >= gSession.matrixIndices.size()) {
