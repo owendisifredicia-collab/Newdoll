@@ -778,6 +778,76 @@ bool BuildGtaSaRagdollPose(
     return true;
 }
 
+bool BuildHAnimHierarchyPose(
+    const SkeletonPose& sourcePose,
+    const std::array<Transform, kGtaSaBoneCount>& boneTargets,
+    std::array<Transform, kMaxHAnimNodes>& output) {
+    output = {};
+    if (!sourcePose.valid || sourcePose.hanimNodeCount == 0 ||
+        sourcePose.hanimNodeCount > kMaxHAnimNodes) return false;
+
+    std::array<std::int32_t, kMaxHAnimNodes> targetBoneByNode{};
+    targetBoneByNode.fill(-1);
+    for (std::size_t bone = 0; bone < kGtaSaBoneCount; ++bone) {
+        if (!IsValidTransform(boneTargets[bone])) return false;
+        std::size_t matches = 0;
+        for (std::size_t node = 0; node < sourcePose.hanimNodeCount; ++node) {
+            if (sourcePose.hanimNodeTags[node] != kGtaSaBoneTags[bone]) continue;
+            targetBoneByNode[node] = static_cast<std::int32_t>(bone);
+            ++matches;
+        }
+        if (matches != 1) return false;
+    }
+
+    std::array<std::uint8_t, kMaxHAnimNodes> state{};
+    const auto resolve = [&](auto&& self, std::size_t node) -> bool {
+        if (node >= sourcePose.hanimNodeCount) return false;
+        if (state[node] == 2) return true;
+        if (state[node] == 1) return false;
+
+        state[node] = 1;
+        const std::int32_t parent = sourcePose.hanimParentIndices[node];
+        Transform result{};
+        if (parent >= 0) {
+            if (static_cast<std::size_t>(parent) >= sourcePose.hanimNodeCount ||
+                !self(self, static_cast<std::size_t>(parent))) return false;
+            const Transform& parentTransform = output[static_cast<std::size_t>(parent)];
+            const Transform& local = sourcePose.hanimLocalTransforms[node];
+            if (!IsValidTransform(parentTransform) || !IsValidTransform(local)) return false;
+            const Vec3 offset = RotatePoint(
+                Normalize(parentTransform.rotation), local.position);
+            result.position = {
+                parentTransform.position.x + offset.x,
+                parentTransform.position.y + offset.y,
+                parentTransform.position.z + offset.z
+            };
+            result.rotation = Normalize(Multiply(
+                Normalize(parentTransform.rotation), Normalize(local.rotation)));
+        } else if (parent == -1) {
+            result = sourcePose.hanimLocalTransforms[node];
+        } else {
+            return false;
+        }
+
+        const std::int32_t targetBone = targetBoneByNode[node];
+        if (targetBone >= 0) {
+            result = boneTargets[static_cast<std::size_t>(targetBone)];
+        }
+        if (!IsValidTransform(result)) return false;
+        output[node] = result;
+        state[node] = 2;
+        return true;
+    };
+
+    for (std::size_t node = 0; node < sourcePose.hanimNodeCount; ++node) {
+        if (!resolve(resolve, node)) {
+            output = {};
+            return false;
+        }
+    }
+    return true;
+}
+
 bool UpdateControllerMuscleTargetsFromSkeletonPose(
     ActiveRagdollController& controller,
     const SkeletonPose& pose,
