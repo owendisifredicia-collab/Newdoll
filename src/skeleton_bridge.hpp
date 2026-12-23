@@ -10,7 +10,7 @@ struct CPed;
 
 namespace newdoll {
 
-constexpr std::size_t kGtaSaBoneCount = 20;
+constexpr std::size_t kGtaSaBoneCount = 24;
 constexpr std::size_t kMaxHAnimNodes = 128;
 
 enum HAnimNodeMatrixFlag : std::int32_t {
@@ -18,8 +18,7 @@ enum HAnimNodeMatrixFlag : std::int32_t {
     HANIM_PUSH_PARENT_MATRIX = 0x02
 };
 
-// GTA SA ePedBones tags, not PedNode array indices. This 20-node subset
-// includes the complete pelvis-to-head chain and the major limb pivots.
+// GTA SA ePedBones tags, not PedNode array indices.
 enum GtaSaBoneTag : std::int32_t {
     BONE_PELVIS1 = 1,
     BONE_PELVIS = 2,
@@ -31,25 +30,31 @@ enum GtaSaBoneTag : std::int32_t {
     BONE_RIGHTSHOULDER = 22,
     BONE_RIGHTELBOW = 23,
     BONE_RIGHTWRIST = 24,
+    BONE_RIGHTHAND = 25,
     BONE_LEFTUPPERTORSO = 31,
     BONE_LEFTSHOULDER = 32,
     BONE_LEFTELBOW = 33,
     BONE_LEFTWRIST = 34,
+    BONE_LEFTHAND = 35,
     BONE_LEFTHIP = 41,
     BONE_LEFTKNEE = 42,
     BONE_LEFTANKLE = 43,
+    BONE_LEFTFOOT = 44,
     BONE_RIGHTHIP = 51,
     BONE_RIGHTKNEE = 52,
-    BONE_RIGHTANKLE = 53
+    BONE_RIGHTANKLE = 53,
+    BONE_RIGHTFOOT = 54
 };
 
 constexpr std::array<std::int32_t, kGtaSaBoneCount> kGtaSaBoneTags = {
     BONE_PELVIS1, BONE_PELVIS, BONE_SPINE1, BONE_UPPERTORSO, BONE_NECK,
     BONE_HEAD,
-    BONE_RIGHTUPPERTORSO, BONE_RIGHTSHOULDER, BONE_RIGHTELBOW, BONE_RIGHTWRIST,
-    BONE_LEFTUPPERTORSO, BONE_LEFTSHOULDER, BONE_LEFTELBOW, BONE_LEFTWRIST,
-    BONE_LEFTHIP, BONE_LEFTKNEE, BONE_LEFTANKLE,
-    BONE_RIGHTHIP, BONE_RIGHTKNEE, BONE_RIGHTANKLE
+    BONE_RIGHTUPPERTORSO, BONE_RIGHTSHOULDER, BONE_RIGHTELBOW,
+    BONE_RIGHTWRIST, BONE_RIGHTHAND,
+    BONE_LEFTUPPERTORSO, BONE_LEFTSHOULDER, BONE_LEFTELBOW,
+    BONE_LEFTWRIST, BONE_LEFTHAND,
+    BONE_LEFTHIP, BONE_LEFTKNEE, BONE_LEFTANKLE, BONE_LEFTFOOT,
+    BONE_RIGHTHIP, BONE_RIGHTKNEE, BONE_RIGHTANKLE, BONE_RIGHTFOOT
 };
 
 struct SkeletonJointAnchor {
@@ -193,7 +198,7 @@ enum class SkeletonProbeFailure : std::uint8_t {
 
 struct SkeletonBoneOrientationDiagnostics {
     std::int32_t boneTag = -1;
-    // Nearest ancestor represented in the 19-bone sample set.
+    // Nearest ancestor represented in the 24-bone sample set.
     std::int32_t parentBoneTag = -1;
     // Immediate parent node from the full HAnim topology, if any.
     std::int32_t hanimParentNodeTag = -1;
@@ -235,14 +240,14 @@ const char* SkeletonProbeFailureName(SkeletonProbeFailure failure);
 const char* GtaSaBoneName(std::int32_t boneTag);
 
 // Read-only sampler. It does not update animation or write RenderWare matrices.
-// Diagnostics report the first failure while still checking all 19 source tags.
+// Diagnostics report the first failure while still checking all 24 source tags.
 // This function is compiled only for the Android AML target.
 bool CaptureGtaSaSkeletonPose(
     CPed* ped,
     SkeletonPose& output,
     SkeletonProbeDiagnostics* diagnostics = nullptr);
 
-// Writes the simulated 21-part controller pose back into the 19 GTA SA HAnim
+// Writes the simulated 21-part controller pose back into the 24 GTA SA HAnim
 // node matrices after animation has updated them for the current render frame.
 bool WriteGtaSaRagdollPose(
     CPed* ped,
