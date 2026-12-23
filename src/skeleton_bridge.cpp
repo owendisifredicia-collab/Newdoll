@@ -660,6 +660,26 @@ bool WorldToLocalTransform(
     return IsValidTransform(local);
 }
 
+bool UpdateControllerMuscleTargetsFromSkeletonPose(
+    ActiveRagdollController& controller,
+    const SkeletonPose& pose) {
+    if (!pose.valid) return false;
+    for (const Transform& part : pose.parts) {
+        if (!IsValidTransform(part)) return false;
+    }
+
+    const auto& layout = DefaultJointLayout();
+    for (std::size_t i = 0; i < kJointCount; ++i) {
+        JointDefinition target = controller.Joint(i);
+        const Quat parent = Normalize(pose.parts[layout[i].parent].rotation);
+        const Quat child = Normalize(pose.parts[layout[i].child].rotation);
+        target.targetRelativeRotation =
+            Normalize(Multiply(Conjugate(parent), child));
+        if (!controller.SetJoint(i, target)) return false;
+    }
+    return true;
+}
+
 const char* GtaSaBoneName(std::int32_t boneTag) {
     switch (boneTag) {
         case BONE_PELVIS: return "Pelvis";
