@@ -748,7 +748,9 @@ bool WriteGtaSaDeliriumPose(
         }
 
         Transform local = currentPose.hanimLocalTransforms[node];
-        if (!IsFinite(local.position) || !IsFinite(local.rotation) ||
+        if (!IsFinite(local.position) ||
+            !std::isfinite(local.rotation.x) || !std::isfinite(local.rotation.y) ||
+            !std::isfinite(local.rotation.z) || !std::isfinite(local.rotation.w) ||
             !normalize(localRotations[rigIndex], local.rotation)) return false;
         localTargets[node] = local;
         if (parent < 0) {
