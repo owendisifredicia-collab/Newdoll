@@ -156,7 +156,15 @@ CollisionIgnoreMatrix BuildCollisionIgnoreMatrix(
     CollisionIgnoreMatrix ignored{};
     for (std::size_t i = 0; i < kPartCount; ++i) {
         for (std::size_t j = i + 1; j < kPartCount; ++j) {
-            ignored[i][j] = connected[i][j] || (i == 9 && j == 12);
+            // Opposing lower-leg/foot proxies overlap during ordinary gait
+            // and push the animation-tracking feet away from their targets.
+            // Keep shin-to-shin contact, but ignore distal cross-leg pairs:
+            // LeftShin/RightFoot, LeftFoot/RightShin, LeftFoot/RightFoot.
+            const bool opposingDistalLegs =
+                (i == 2 && j == 6) ||
+                (i == 3 && (j == 5 || j == 6));
+            ignored[i][j] = connected[i][j] ||
+                (i == 9 && j == 12) || opposingDistalLegs;
             if (ignored[i][j]) continue;
             for (std::size_t middle = 0; middle < kPartCount; ++middle) {
                 if (parts[middle].enabled &&

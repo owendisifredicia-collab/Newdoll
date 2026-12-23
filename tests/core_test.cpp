@@ -168,6 +168,25 @@ int main() {
     assert(twoHopStats.bodyPairsTested == 0);
     assert(twoHopStats.bodyContacts == 0);
 
+    // During gait, opposing lower-leg proxies can cross slightly. The three
+    // distal cross-leg pairs are ignored, while shin-to-shin remains active.
+    ActiveRagdollController distalLegCollision;
+    disableAllParts(distalLegCollision);
+    distalLegCollision.SetSettings(collisionSettings);
+    for (std::size_t index : {2u, 3u, 5u, 6u}) {
+        BodyPart legProxy = sphereA;
+        legProxy.enabled = true;
+        legProxy.radius = 0.10f;
+        legProxy.halfLength = 0.0f;
+        legProxy.transform.position = {0.0f, 0.0f, 1.0f};
+        assert(distalLegCollision.SetPart(index, legProxy));
+    }
+    StepStats distalLegStats{};
+    assert(distalLegCollision.Step(kFixedStep, &distalLegStats));
+    // Only LeftShin-RightShin remains eligible, once per three solver passes.
+    assert(distalLegStats.bodyPairsTested == 3);
+    assert(distalLegStats.bodyContacts >= 1);
+
     // Pose-position servo should pull a segment back toward its current
     // animation target without directly teleporting the body transform.
     ActiveRagdollController positionMotor;
