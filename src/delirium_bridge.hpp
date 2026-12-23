@@ -24,6 +24,9 @@ void ShutdownDeliriumEngine();
 bool DeliriumEngineAvailable();
 
 bool StartDeliriumRagdoll(CPed* ped, const SkeletonPose& pose, bool followAnimation);
+// Refresh the local GTA world support patch. This is a best-effort heightfield
+// adapter; unavailable rays retain the last patch/safety floor and do not stop physics.
+bool UpdateDeliriumRagdollWorld(CPed* ped, const SkeletonPose& pose);
 bool UpdateDeliriumRagdollAnimationPose(const SkeletonPose& pose);
 bool AdvanceDeliriumRagdoll(float frameDeltaSeconds, DeliriumPoseFrame& output);
 bool DeliriumRagdollMatchesPose(const SkeletonPose& pose);
