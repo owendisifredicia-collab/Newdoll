@@ -365,7 +365,7 @@ bool CaptureGtaSaSkeletonPose(
             bone.pedLocalPosition = source[i].position;
             bone.pedLocalRotation = source[i].rotation;
 
-            // The node stack map includes every HAnim node, not only the 19
+            // The node stack map includes every HAnim node, not only the 24
             // controller tags. Record the direct parent node ID, then walk
             // through any intermediate nodes to find the nearest sampled bone.
             std::int32_t ancestorIndex = parentByMatrixIndex[
