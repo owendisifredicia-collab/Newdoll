@@ -64,9 +64,9 @@ struct ControllerSettings {
     float linearDamping = 0.025f;
     float angularDamping = 0.04f;
     // Animation-pose translation servo, critically damped at the defaults.
-    float positionMuscleStiffness = 25.0f;
-    float positionMuscleDamping = 10.0f;
-    float maxPositionAcceleration = 30.0f;
+    float positionMuscleStiffness = 36.0f;
+    float positionMuscleDamping = 12.0f;
+    float maxPositionAcceleration = 90.0f;
     float maxFrameDelta = 0.10f;
     std::uint32_t maxSubsteps = 8;
     bool groundCollision = true;
@@ -123,6 +123,7 @@ public:
 private:
     void FixedStep(StepStats& stats);
     void ApplyMuscleMotors();
+    void AdvancePositionTargets();
     void ApplyPositionMuscles();
     void IntegrateBodies();
     void SolveJointAnchors(StepStats& stats);
@@ -131,7 +132,10 @@ private:
     void SolveGroundContacts(StepStats& stats);
 
     std::array<BodyPart, kPartCount> parts_{};
+    // targetPositions_ advances at fixed-step simulation time; goal positions
+    // are the latest sampled animation pose at the end of the render interval.
     std::array<Vec3, kPartCount> targetPositions_{};
+    std::array<Vec3, kPartCount> targetGoalPositions_{};
     std::array<Vec3, kPartCount> targetVelocities_{};
     std::array<JointDefinition, kJointCount> joints_{};
     std::array<Quat, kJointCount> capturedTargets_{};
