@@ -300,6 +300,12 @@ Quat Normalize(const Quat& q) {
     return {q.x/n, q.y/n, q.z/n, q.w/n};
 }
 
+bool IsUsableQuaternion(const Quat& q) {
+    if (!IsFinite(q)) return false;
+    const float normSq=q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w;
+    return std::isfinite(normSq) && normSq>0.80f && normSq<1.20f;
+}
+
 Quat NlerpShortest(Quat a, Quat b, float t) {
     const float dot = a.x*b.x + a.y*b.y + a.z*b.z + a.w*b.w;
     if (dot < 0.0f) b = {-b.x, -b.y, -b.z, -b.w};
@@ -612,7 +618,9 @@ bool UpdateTerrainPatch(CPed* ped, bool force) {
             ? Dot3(right,gSession.lastTerrainRight) : -1.0f;
         const bool moved = !gSession.haveLastTerrainPedPosition || movedSq >= 0.20f*0.20f;
         const bool turned = !gSession.haveLastTerrainRight || facingDot < 0.9848f;
-        if (!moved && !turned && elapsed < 0.18f) return true;
+        if (elapsed < 0.18f) return gSession.terrainMeshReady;
+        if (gSession.terrainMeshReady && !moved && !turned) return true;
+        if (!gSession.terrainMeshReady && !moved && !turned && elapsed < 0.75f) return false;
     }
 
     constexpr std::size_t kSide = 9;
@@ -698,10 +706,17 @@ bool UpdateTerrainPatch(CPed* ped, bool force) {
         }
     }
     const auto now=std::chrono::steady_clock::now();
-    if (triangleCount==0) {
-        if (!gSession.terrainMeshReady) return false;
+    const auto rememberAttempt=[&]() {
+        gSession.lastTerrainPedPosition=origin;
+        gSession.lastTerrainRight=right;
+        gSession.haveLastTerrainPedPosition=true;
+        gSession.haveLastTerrainRight=true;
         gSession.terrainLastUpdate=now;
         gSession.haveTerrainLastUpdate=true;
+    };
+    if (triangleCount==0) {
+        rememberAttempt();
+        if (!gSession.terrainMeshReady) return false;
         return true; // retain the last valid patch rather than replacing it with a hole
     }
     const std::int32_t result=gApi.worldSetMesh(
@@ -709,16 +724,12 @@ bool UpdateTerrainPatch(CPed* ped, bool force) {
         triangles.data(),static_cast<std::int32_t>(triangleCount/3),nullptr);
     if (result<0) {
         Log(LastError("nm_world_set_mesh failed while refreshing GTA ground patch"));
+        rememberAttempt();
         return gSession.terrainMeshReady;
     }
 
     gSession.terrainMeshReady=true;
-    gSession.lastTerrainPedPosition=origin;
-    gSession.lastTerrainRight=right;
-    gSession.haveLastTerrainPedPosition=true;
-    gSession.haveLastTerrainRight=true;
-    gSession.terrainLastUpdate=now;
-    gSession.haveTerrainLastUpdate=true;
+    rememberAttempt();
     return true;
 }
 #else
@@ -962,7 +973,8 @@ bool StartDeliriumRagdoll(CPed* ped, const SkeletonPose& pose, bool followAnimat
         DestroySession();
         return false;
     }
-    for (std::size_t i=0; i<nodeCount*4+3; ++i) {
+    const std::size_t initialPoseValueCount=static_cast<std::size_t>(nodeCount)*4u+3u;
+    for (std::size_t i=0; i<initialPoseValueCount; ++i) {
         if (!std::isfinite(gSession.poseOutput[i])) {
             Log("Initial Delirium pose contains a non-finite value; refusing ragdoll ownership.");
             DestroySession();
@@ -1003,8 +1015,8 @@ bool UpdateDeliriumRagdollAnimationPose(const SkeletonPose& pose) {
         std::array<float, kPartCount*7> physicalPose{};
         for (std::size_t part=0; part<kPartCount; ++part) {
             const Transform& transform=pose.parts[part];
-            if (!IsFinite(transform.position) || !IsFinite(transform.rotation)) {
-                Log("PSAnimateStable input rejected: mapped GTA part transform is non-finite.");
+            if (!IsFinite(transform.position) || !IsUsableQuaternion(transform.rotation)) {
+                Log("PSAnimateStable input rejected: mapped GTA part transform is non-finite or has an invalid rotation.");
                 return false;
             }
             const Quat rotation=Normalize(transform.rotation);
@@ -1125,7 +1137,7 @@ bool AdvanceDeliriumRagdoll(float frameDeltaSeconds, DeliriumPoseFrame& output) 
             gSession.poseOutput[base+0], gSession.poseOutput[base+1],
             gSession.poseOutput[base+2], gSession.poseOutput[base+3]
         };
-        if (!IsFinite(previous) || !IsFinite(current)) return false;
+        if (!IsUsableQuaternion(previous) || !IsUsableQuaternion(current)) return false;
         output.localRotations[i] = NlerpShortest(previous,current,alpha);
         if (!IsFinite(output.localRotations[i])) return false;
     }
