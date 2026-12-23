@@ -346,32 +346,54 @@ bool BuildNeutralHAnimBindPose(
         haveBind[node] = true;
     }
 
-    // Fit bind offsets to the current model scale while keeping the pelvis
-    // anchor fixed. Distances, unlike joint angles, are invariant to animation.
-    float currentLength = 0.0f;
-    float bindLength = 0.0f;
-    for (const std::size_t node : order) {
-        const std::int32_t parent = parentByMatrixIndex[node];
-        if (parent < 0) continue;
-        currentLength += Distance(
-            currentWorld[node].position,
-            currentWorld[static_cast<std::size_t>(parent)].position);
-        bindLength += Distance(
-            bindWorld[node].position,
-            bindWorld[static_cast<std::size_t>(parent)].position);
-    }
+    // Fit bind offsets to the current model scale using only the same
+    // anatomical path used by the 21-part adapter. Facial/helper nodes must not
+    // distort the scale estimate and animated joint rotations do not affect it.
+    const auto nodeForTag = [&](std::int32_t tag) -> std::size_t {
+        for (std::size_t node = 0; node < count; ++node) {
+            if (nodeTagByMatrixIndex[node] == tag) return node;
+        }
+        return count;
+    };
+    const auto chainLength = [&](const std::array<std::int32_t, 4>& tags,
+                                 const std::array<Transform, kMaxHAnimNodes>& frames,
+                                 float& length) {
+        length = 0.0f;
+        std::size_t previous = nodeForTag(tags[0]);
+        if (previous == count) return false;
+        for (std::size_t i = 1; i < tags.size(); ++i) {
+            const std::size_t current = nodeForTag(tags[i]);
+            if (current == count) return false;
+            length += Distance(frames[current].position, frames[previous].position);
+            previous = current;
+        }
+        return std::isfinite(length);
+    };
+    constexpr std::array<std::int32_t, 4> kLeftLegTags = {
+        BONE_LEFTHIP, BONE_LEFTKNEE, BONE_LEFTANKLE, BONE_LEFTFOOT
+    };
+    constexpr std::array<std::int32_t, 4> kRightLegTags = {
+        BONE_RIGHTHIP, BONE_RIGHTKNEE, BONE_RIGHTANKLE, BONE_RIGHTFOOT
+    };
+    constexpr std::array<std::int32_t, 4> kTrunkTags = {
+        BONE_PELVIS1, BONE_PELVIS, BONE_SPINE1, BONE_UPPERTORSO
+    };
+    float currentLeftLeg = 0.0f, currentRightLeg = 0.0f, currentTrunk = 0.0f;
+    float bindLeftLeg = 0.0f, bindRightLeg = 0.0f, bindTrunk = 0.0f;
+    if (!chainLength(kLeftLegTags, currentWorld, currentLeftLeg) ||
+        !chainLength(kRightLegTags, currentWorld, currentRightLeg) ||
+        !chainLength(kTrunkTags, currentWorld, currentTrunk) ||
+        !chainLength(kLeftLegTags, bindWorld, bindLeftLeg) ||
+        !chainLength(kRightLegTags, bindWorld, bindRightLeg) ||
+        !chainLength(kTrunkTags, bindWorld, bindTrunk)) return false;
+    const float currentLength = 0.5f*(currentLeftLeg+currentRightLeg)+currentTrunk;
+    const float bindLength = 0.5f*(bindLeftLeg+bindRightLeg)+bindTrunk;
     if (!std::isfinite(currentLength) || !std::isfinite(bindLength) ||
         currentLength < 0.25f || bindLength < 0.25f) return false;
     const float grow = currentLength / bindLength;
     if (!std::isfinite(grow) || grow < 0.5f || grow > 2.0f) return false;
 
-    std::size_t pelvisNode = count;
-    for (std::size_t node = 0; node < count; ++node) {
-        if (nodeTagByMatrixIndex[node] == BONE_PELVIS1) {
-            pelvisNode = node;
-            break;
-        }
-    }
+    const std::size_t pelvisNode = nodeForTag(BONE_PELVIS1);
     if (pelvisNode == count) return false;
     const Vec3 bindHip = bindWorld[pelvisNode].position;
     for (const std::size_t node : order) {
@@ -432,6 +454,7 @@ struct BindPoseCache {
     std::size_t directNodeCount = 0;
     std::size_t matchingSkinAtomics = 0;
     std::size_t conflictingNodes = 0;
+    bool initialized = false;
     bool valid = false;
 };
 
@@ -811,16 +834,18 @@ bool CaptureGtaSaSkeletonPose(
     std::size_t matchingSkinAtomics = 0;
     std::size_t conflictingBindNodes = 0;
     const bool bindCacheMatches =
-        gBindPoseCache.valid &&
+        gBindPoseCache.initialized &&
         gBindPoseCache.ped == ped &&
         gBindPoseCache.clump == ped->m_pRwClump &&
         gBindPoseCache.hierarchy == hierarchy &&
         gBindPoseCache.nodeCount == hierarchyNodeCount;
     if (bindCacheMatches) {
-        output.hanimBindLocalTransforms = gBindPoseCache.localTransforms;
-        output.sourceBindBones = gBindPoseCache.sourceBones;
-        output.hanimBindBoneCount = gBindPoseCache.directNodeCount;
-        output.hanimBindPoseValid = true;
+        output.hanimBindPoseValid = gBindPoseCache.valid;
+        if (gBindPoseCache.valid) {
+            output.hanimBindLocalTransforms = gBindPoseCache.localTransforms;
+            output.sourceBindBones = gBindPoseCache.sourceBones;
+            output.hanimBindBoneCount = gBindPoseCache.directNodeCount;
+        }
         matchingSkinAtomics = gBindPoseCache.matchingSkinAtomics;
         conflictingBindNodes = gBindPoseCache.conflictingNodes;
     } else {
@@ -851,17 +876,18 @@ bool CaptureGtaSaSkeletonPose(
                 output,
                 &matchingSkinAtomics,
                 &conflictingBindNodes);
+        gBindPoseCache.ped = ped;
+        gBindPoseCache.clump = ped->m_pRwClump;
+        gBindPoseCache.hierarchy = hierarchy;
+        gBindPoseCache.nodeCount = hierarchyNodeCount;
+        gBindPoseCache.matchingSkinAtomics = matchingSkinAtomics;
+        gBindPoseCache.conflictingNodes = conflictingBindNodes;
+        gBindPoseCache.initialized = true;
+        gBindPoseCache.valid = output.hanimBindPoseValid;
         if (output.hanimBindPoseValid) {
-            gBindPoseCache.ped = ped;
-            gBindPoseCache.clump = ped->m_pRwClump;
-            gBindPoseCache.hierarchy = hierarchy;
-            gBindPoseCache.nodeCount = hierarchyNodeCount;
             gBindPoseCache.localTransforms = output.hanimBindLocalTransforms;
             gBindPoseCache.sourceBones = output.sourceBindBones;
             gBindPoseCache.directNodeCount = output.hanimBindBoneCount;
-            gBindPoseCache.matchingSkinAtomics = matchingSkinAtomics;
-            gBindPoseCache.conflictingNodes = conflictingBindNodes;
-            gBindPoseCache.valid = true;
         }
     }
     report.bindPoseValid = output.hanimBindPoseValid;
