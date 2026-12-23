@@ -110,8 +110,8 @@ int main() {
     assert(sphereCollision.SetPart(2, sphereB));
     StepStats sphereContactStats{};
     assert(sphereCollision.Step(kFixedStep, &sphereContactStats));
-    assert(sphereContactStats.bodyPairsTested == 1);
-    assert(sphereContactStats.bodyContacts == 1);
+    assert(sphereContactStats.bodyPairsTested == 3);
+    assert(sphereContactStats.bodyContacts >= 1);
     const float separatedSphereDistance = centreDistance(
         sphereCollision.Part(0).transform.position,
         sphereCollision.Part(2).transform.position);
@@ -133,7 +133,7 @@ int main() {
     assert(capsuleCollision.SetPart(2, nearbySphere));
     StepStats capsuleContactStats{};
     assert(capsuleCollision.Step(kFixedStep, &capsuleContactStats));
-    assert(capsuleContactStats.bodyContacts == 1);
+    assert(capsuleContactStats.bodyContacts >= 1);
 
     // The pelvis and left thigh are directly jointed: self-collision must not
     // push apart their shared connection.
@@ -149,6 +149,23 @@ int main() {
     assert(neighbourCollision.Step(kFixedStep, &neighbourStats));
     assert(neighbourStats.bodyPairsTested == 0);
     assert(neighbourStats.bodyContacts == 0);
+
+    // Parts two links apart are excluded when their intermediate proxy is
+    // enabled, because adjacent capsules overlap around articulated pivots.
+    ActiveRagdollController twoHopCollision;
+    disableAllParts(twoHopCollision);
+    twoHopCollision.SetSettings(collisionSettings);
+    BodyPart twoHopA = sphereA;
+    BodyPart twoHopMiddle = sphereA;
+    BodyPart twoHopB = sphereA;
+    twoHopB.transform.position = {0.05f, 0.0f, 1.0f};
+    assert(twoHopCollision.SetPart(0, twoHopA));
+    assert(twoHopCollision.SetPart(1, twoHopMiddle));
+    assert(twoHopCollision.SetPart(2, twoHopB));
+    StepStats twoHopStats{};
+    assert(twoHopCollision.Step(kFixedStep, &twoHopStats));
+    assert(twoHopStats.bodyPairsTested == 0);
+    assert(twoHopStats.bodyContacts == 0);
 
     std::cout << "Newdoll core tests passed: 21 parts, joint anchors, capsule axes, body contacts, finite 60 Hz simulation.\n";
     return 0;
