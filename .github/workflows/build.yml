@@ -63,14 +63,14 @@ jobs:
 
       - name: Fetch pinned Open Delirium++ Android ARM64 runtime
         run: |
-          mkdir -p libs/arm64-v8a
+          mkdir -p third_party
           curl -L --fail --retry 3 \
             https://raw.githubusercontent.com/lucsss86/Open-Delirium-PlusPlus/2ff3653bf97b6edf44e1572fbdea45a8fd4b871c/SDK/bin/android/libdelirium_room.so \
-            -o libs/arm64-v8a/libdelirium_room.so
-          sha256sum libs/arm64-v8a/libdelirium_room.so
-          readelf -h libs/arm64-v8a/libdelirium_room.so | grep -q "AArch64"
+            -o third_party/libdelirium_room.so
+          sha256sum third_party/libdelirium_room.so
+          readelf -h third_party/libdelirium_room.so | grep -q "AArch64"
           for symbol in nm_version nm_core_version nm_number_schema nm_numbers_are_provisional nm_unlock_own nm_own_character nm_init_character nm_rig_joints nm_rig_check nm_rig_create nm_rig_take nm_rig_pose; do
-            nm -D --defined-only libs/arm64-v8a/libdelirium_room.so | grep -q " $symbol$" || { echo "Missing Delirium SDK export: $symbol"; exit 1; }
+            nm -D --defined-only third_party/libdelirium_room.so | grep -q " $symbol$" || { echo "Missing Delirium SDK export: $symbol"; exit 1; }
           done
 
       - name: Build ARM64 plugin
@@ -89,7 +89,7 @@ jobs:
         run: |
           mkdir -p package/THIRD_PARTY_LICENSES
           cp libs/arm64-v8a/libNewdoll.so package/
-          cp libs/arm64-v8a/libdelirium_room.so package/
+          cp third_party/libdelirium_room.so package/
           curl -L --fail --retry 3 \
             https://raw.githubusercontent.com/lucsss86/Open-Delirium-PlusPlus/2ff3653bf97b6edf44e1572fbdea45a8fd4b871c/LICENSE \
             -o package/THIRD_PARTY_LICENSES/Delirium-Physics-GPL-3.0.txt
