@@ -64,9 +64,9 @@ struct ControllerSettings {
     float linearDamping = 0.025f;
     float angularDamping = 0.04f;
     // Animation-pose translation servo, critically damped at the defaults.
-    float positionMuscleStiffness = 36.0f;
-    float positionMuscleDamping = 12.0f;
-    float maxPositionAcceleration = 90.0f;
+    float positionMuscleStiffness = 144.0f;
+    float positionMuscleDamping = 24.0f;
+    float maxPositionAcceleration = 300.0f;
     float maxFrameDelta = 0.10f;
     std::uint32_t maxSubsteps = 8;
     bool groundCollision = true;
@@ -89,6 +89,11 @@ struct StepStats {
     float maxBodyPenetration = 0.0f;
     float maxResidualBodyPenetration = 0.0f;
     float maxTargetPositionError = 0.0f;
+    float maxTargetInterpolationError = 0.0f;
+    float maxRequestedTargetSpeed = 0.0f;
+    float maxPositionMuscleAcceleration = 0.0f;
+    std::uint32_t targetSpeedClampEvents = 0;
+    std::uint32_t positionAccelerationClampEvents = 0;
     bool finite = true;
 };
 
@@ -123,8 +128,8 @@ public:
 private:
     void FixedStep(StepStats& stats);
     void ApplyMuscleMotors();
-    void AdvancePositionTargets();
-    void ApplyPositionMuscles();
+    void AdvancePositionTargets(StepStats& stats);
+    void ApplyPositionMuscles(StepStats& stats);
     void IntegrateBodies();
     void SolveJointAnchors(StepStats& stats);
     void SolveBodyContacts(StepStats& stats);
@@ -137,7 +142,9 @@ private:
     std::array<Vec3, kPartCount> targetPositions_{};
     std::array<Vec3, kPartCount> targetGoalPositions_{};
     std::array<Vec3, kPartCount> targetVelocities_{};
+    std::array<float, kPartCount> requestedTargetSpeeds_{};
     std::array<float, kPartCount> targetInterpolationRemaining_{};
+    std::array<bool, kPartCount> targetSpeedClamped_{};
     std::array<JointDefinition, kJointCount> joints_{};
     std::array<Quat, kJointCount> capturedTargets_{};
     ControllerSettings settings_{};
