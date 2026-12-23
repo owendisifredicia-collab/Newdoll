@@ -8,6 +8,8 @@
 #include "src/active_ragdoll.hpp"
 #include "src/skeleton_bridge.hpp"
 
+#include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdarg>
 #include <ctime>
@@ -20,6 +22,47 @@ FILE* gLogFile = nullptr;
 bool gLogBoneOrientations = true;
 bool gLogJointAnchors = true;
 bool gLogControllerBinding = true;
+bool gProbeBodyCollision = true;
+
+void RunBodyCollisionProbe(newdoll::ActiveRagdollController& controller)
+{
+    newdoll::ControllerSettings settings{};
+    settings.gravity = {0.0f, 0.0f, 0.0f};
+    settings.groundCollision = false;
+    settings.bodyCollision = true;
+    settings.muscleMotors = false;
+    settings.linearDamping = 0.0f;
+    settings.angularDamping = 0.0f;
+    controller.SetSettings(settings);
+
+    std::array<newdoll::Vec3, newdoll::kPartCount> before{};
+    for (std::size_t i = 0; i < newdoll::kPartCount; ++i) {
+        before[i] = controller.Part(i).transform.position;
+    }
+
+    newdoll::StepStats stats{};
+    const bool stepped = controller.Step(newdoll::kFixedStep, &stats);
+
+    float maxPartShift = 0.0f;
+    for (std::size_t i = 0; i < newdoll::kPartCount; ++i) {
+        const auto& after = controller.Part(i).transform.position;
+        const float dx = after.x - before[i].x;
+        const float dy = after.y - before[i].y;
+        const float dz = after.z - before[i].z;
+        const float shift = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (shift > maxPartShift) maxPartShift = shift;
+    }
+
+    LogBoth(
+        "BodyCollision runtime probe: enabled=1 Step=%d substeps=%u testedPairs=%u contacts=%u maxPartShift=%.5f gu finite=%d (temporary pose only; game matrix write-back=0).",
+        stepped ? 1 : 0,
+        static_cast<unsigned>(stats.substeps),
+        static_cast<unsigned>(stats.bodyPairsTested),
+        static_cast<unsigned>(stats.bodyContacts),
+        maxPartShift,
+        stats.finite ? 1 : 0
+    );
+}
 
 void OpenFileLog()
 {
@@ -77,6 +120,8 @@ ON_MOD_LOAD()
         cfg->GetBool("log_joint_anchors", true, "Diagnostics");
     gLogControllerBinding =
         cfg->GetBool("log_controller_binding", true, "Diagnostics");
+    gProbeBodyCollision =
+        cfg->GetBool("probe_body_collision", true, "Diagnostics");
     cfg->Save();
 
     if (!enabled) {
@@ -90,7 +135,8 @@ ON_MOD_LOAD()
     }
 
     LogBoth("Active-ragdoll core initialized (21 parts / 20 joints, 60 Hz).");
-    LogBoth("Skeleton sampler is read-only; no physics or matrix write-back is active.");
+    LogBoth("Skeleton sampler is read-only; diagnostic physics steps never write matrices back to GTA.");
+    LogBoth("Body-collision runtime probe %s.", gProbeBodyCollision ? "enabled" : "disabled");
 
     if (probePlayerSkeleton) {
         Events::pedPreRenderEvent += [](CPed* ped) {
@@ -126,26 +172,33 @@ ON_MOD_LOAD()
                 return;
             }
 
-            if (gLogControllerBinding) {
+            if (gLogControllerBinding || gProbeBodyCollision) {
                 static unsigned int bindingSampleCount = 0;
-                if ((bindingSampleCount++ % 3u) == 0u) {
+                const bool logBinding =
+                    gLogControllerBinding && ((bindingSampleCount++ % 3u) == 0u);
+                if (logBinding || gProbeBodyCollision) {
                     newdoll::ActiveRagdollController calibrationController;
                     newdoll::SkeletonControllerBindingDiagnostics binding{};
                     if (newdoll::InitializeControllerFromSkeletonPose(
                             calibrationController, pose, &binding)) {
-                        LogBoth(
-                            "Controller pose binding OK: %u/%u parts, %u/%u joints, %u measured capsule axes, %u terminal sphere proxies, mass %.2f kg, spans %.3f-%.3f gu, max anchor mismatch %.6f (calibration only; physics Step and game matrix write-back are disabled).",
-                            static_cast<unsigned>(binding.boundPartCount),
-                            static_cast<unsigned>(newdoll::kPartCount),
-                            static_cast<unsigned>(binding.boundJointCount),
-                            static_cast<unsigned>(newdoll::kJointCount),
-                            static_cast<unsigned>(binding.measuredCapsuleAxisCount),
-                            static_cast<unsigned>(binding.terminalSphereProxyCount),
-                            binding.totalMassKg,
-                            binding.minMeasuredSpan,
-                            binding.maxMeasuredSpan,
-                            binding.maxAnchorMismatch
-                        );
+                        if (logBinding) {
+                            LogBoth(
+                                "Controller pose binding OK: %u/%u parts, %u/%u joints, %u measured capsule axes, %u terminal sphere proxies, mass %.2f kg, spans %.3f-%.3f gu, max anchor mismatch %.6f.",
+                                static_cast<unsigned>(binding.boundPartCount),
+                                static_cast<unsigned>(newdoll::kPartCount),
+                                static_cast<unsigned>(binding.boundJointCount),
+                                static_cast<unsigned>(newdoll::kJointCount),
+                                static_cast<unsigned>(binding.measuredCapsuleAxisCount),
+                                static_cast<unsigned>(binding.terminalSphereProxyCount),
+                                binding.totalMassKg,
+                                binding.minMeasuredSpan,
+                                binding.maxMeasuredSpan,
+                                binding.maxAnchorMismatch
+                            );
+                        }
+                        if (gProbeBodyCollision) {
+                            RunBodyCollisionProbe(calibrationController);
+                        }
                     } else {
                         LogBoth(
                             "Controller pose binding FAILED: %u/%u parts, %u/%u joints, %u axes, %u spheres, mass %.2f kg, spans %.3f-%.3f gu, max anchor mismatch %.6f.",
