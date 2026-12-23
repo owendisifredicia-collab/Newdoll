@@ -247,6 +247,16 @@ bool CaptureGtaSaSkeletonPose(
     SkeletonPose& output,
     SkeletonProbeDiagnostics* diagnostics = nullptr);
 
+bool WriteGtaSaDeliriumPose(
+    CPed* ped,
+    const SkeletonPose& currentPose,
+    const std::int32_t* rigMatrixIndices,
+    std::size_t rigNodeCount,
+    const Quat* localRotations,
+    std::int32_t hipsRigIndex,
+    const Vec3& hipsPositionMetres,
+    float metresPerGameUnit);
+
 // Writes the simulated 21-part controller pose back into the 24 GTA SA HAnim
 // node matrices after animation has updated them for the current render frame.
 bool WriteGtaSaRagdollPose(
