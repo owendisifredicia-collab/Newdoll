@@ -297,22 +297,22 @@ std::int32_t PartForGtaTag(std::int32_t tag) {
         case BONE_RIGHTHIP: return 4;
         case BONE_RIGHTKNEE: return 5;
         case BONE_RIGHTANKLE: return 6;
-        // GTA SA's pelvis/spine chain has one fewer torso node than Delirium's
-        // 21-part body. The SDK inserts its missing intermediate spine joints.
-        case BONE_PELVIS: return 7;
-        case BONE_SPINE1: return 8;
-        case BONE_UPPERTORSO: return 9;
-        // In GTA SA's ped rig BONE_HEAD is the jaw node; BONE_NECK is the
-        // actual head anchor (also used by the open-source GTA ragdoll chain).
-        case BONE_NECK: return 12;
+        // GTA SA chain: Pelvis -> Spine -> Spine1 -> UpperTorso(Neck) -> Neck(Head).
+        // Delirium has two extra intermediate spine parts (Spine2/Spine3); leave
+        // those unmapped so nm_rig_joints can infer them from the real anchors.
+        case BONE_PELVIS: return 7;       // Spine0
+        case BONE_SPINE1: return 8;       // Spine1
+        case BONE_UPPERTORSO: return 11;  // Neck
+        // BONE_NECK is the actual head anchor; BONE_HEAD is the jaw.
+        case BONE_NECK: return 12;        // Head
         case BONE_LEFTUPPERTORSO: return 13;
         case BONE_LEFTSHOULDER: return 14;
         case BONE_LEFTELBOW: return 15;
-        case BONE_LEFTHAND: return 16;
+        case BONE_LEFTWRIST: return 16;
         case BONE_RIGHTUPPERTORSO: return 17;
         case BONE_RIGHTSHOULDER: return 18;
         case BONE_RIGHTELBOW: return 19;
-        case BONE_RIGHTHAND: return 20;
+        case BONE_RIGHTWRIST: return 20;
         default: return -1;
     }
 }
@@ -519,18 +519,22 @@ bool StartDeliriumRagdoll(CPed*, const SkeletonPose& pose) {
         return false;
     }
 
-    // Validate the bind pose and bone map before nm_rig_joints mutates/fills
-    // the map. Upstream explicitly defines zero diagnostics as a fitting rig.
+    // Match upstream Unity: inspect the bind pose/map first, report any
+    // interpolated parts, then let nm_rig_joints synthesize missing spine,
+    // neck, knee or clavicle anchors and clean the part map.
     std::array<char, 2048> rigDiagnostics{};
     const std::int32_t diagnosticCount = gApi.rigCheck(nodeCount,
         gSession.parentByRigIndex.data(), gSession.restPositions.data(),
         gSession.partMap.data(), rigDiagnostics.data(),
         static_cast<std::int32_t>(rigDiagnostics.size()));
-    if (diagnosticCount < 0 || diagnosticCount > 0) {
-        Log(std::string("Delirium rig_check rejected bind pose/map (") +
-            std::to_string(diagnosticCount) + " issue(s)): " + rigDiagnostics.data());
+    if (diagnosticCount < 0) {
+        Log(std::string("Delirium nm_rig_check failed: ") + rigDiagnostics.data());
         DestroySession();
         return false;
+    }
+    if (diagnosticCount > 0 && rigDiagnostics[0]) {
+        Log(std::string("Delirium rig_check notes (nm_rig_joints will fill inferred parts): ") +
+            rigDiagnostics.data());
     }
 
     std::array<float, 63> joints{};
