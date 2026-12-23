@@ -662,13 +662,25 @@ bool WorldToLocalTransform(
 
 bool UpdateControllerMuscleTargetsFromSkeletonPose(
     ActiveRagdollController& controller,
-    const SkeletonPose& pose) {
-    if (!pose.valid) return false;
+    const SkeletonPose& pose,
+    float deltaSeconds) {
+    if (!pose.valid || !std::isfinite(deltaSeconds) || deltaSeconds < 0.0f) {
+        return false;
+    }
     for (const Transform& part : pose.parts) {
         if (!IsValidTransform(part)) return false;
     }
 
+    // Validate the complete sample before changing any controller target.
+    for (std::size_t i = 0; i < kPartCount; ++i) {
+        if (!IsFinite(pose.parts[i].position)) return false;
+    }
+
     const auto& layout = DefaultJointLayout();
+    for (std::size_t i = 0; i < kPartCount; ++i) {
+        if (!controller.SetPartTargetPosition(
+                i, pose.parts[i].position, deltaSeconds)) return false;
+    }
     for (std::size_t i = 0; i < kJointCount; ++i) {
         JointDefinition target = controller.Joint(i);
         const Quat parent = Normalize(pose.parts[layout[i].parent].rotation);
