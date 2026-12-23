@@ -304,21 +304,21 @@ bool BuildSkeletonPose(
     }
     output.sourceBones = source;
 
-    // Source index lookup follows kGtaSaBoneTags.
-    constexpr std::size_t pelvis = 0, spine = 1, spine1 = 2, neck = 3, head = 4;
-    constexpr std::size_t rightClavicle = 5, rightUpperArm = 6, rightForeArm = 7;
-    constexpr std::size_t rightHand = 8, leftClavicle = 9, leftUpperArm = 10;
-    constexpr std::size_t leftForeArm = 11, leftHand = 12, leftThigh = 13;
-    constexpr std::size_t leftCalf = 14, leftFoot = 15, rightThigh = 16;
-    constexpr std::size_t rightCalf = 17, rightFoot = 18;
+    // Source order follows kGtaSaBoneTags.
+    constexpr std::size_t pelvis1 = 0, pelvis = 1, spine1 = 2;
+    constexpr std::size_t upperTorso = 3, neck = 4, head = 5;
+    constexpr std::size_t rightClavicle = 6, rightUpperArm = 7;
+    constexpr std::size_t rightForeArm = 8, rightWrist = 9;
+    constexpr std::size_t leftClavicle = 10, leftUpperArm = 11;
+    constexpr std::size_t leftForeArm = 12, leftWrist = 13;
+    constexpr std::size_t leftThigh = 14, leftCalf = 15, leftAnkle = 16;
+    constexpr std::size_t rightThigh = 17, rightCalf = 18, rightAnkle = 19;
 
-    // GTA SA HAnim transforms are treated as joint/pivot origins, not body
-    // centres. Build the 21 controller segments between those shared pivots.
-    const Transform torsoStart = Midpoint(source[pelvis], source[spine]);
+    const Transform torsoStart = Midpoint(source[pelvis1], source[pelvis]);
     std::array<Transform, 5> torsoJoints{};
     for (std::size_t i = 0; i < torsoJoints.size(); ++i) {
         if (!SampleTorsoCurve(
-                torsoStart, source[spine1], source[neck],
+                torsoStart, source[spine1], source[upperTorso],
                 static_cast<float>(i) / 4.0f, torsoJoints[i])) {
             output = {};
             return false;
@@ -326,15 +326,14 @@ bool BuildSkeletonPose(
     }
 
     auto& p = output.parts;
-    p[0] = source[pelvis];
+    p[0] = source[pelvis1];
     p[1] = Midpoint(source[leftThigh], source[leftCalf]);
-    p[2] = Midpoint(source[leftCalf], source[leftFoot]);
-    p[3] = source[leftFoot]; // ankle pivot; toe endpoint is not sampled
+    p[2] = Midpoint(source[leftCalf], source[leftAnkle]);
+    p[3] = source[leftAnkle];
     p[4] = Midpoint(source[rightThigh], source[rightCalf]);
-    p[5] = Midpoint(source[rightCalf], source[rightFoot]);
-    p[6] = source[rightFoot]; // ankle pivot; toe endpoint is not sampled
+    p[5] = Midpoint(source[rightCalf], source[rightAnkle]);
+    p[6] = source[rightAnkle];
 
-    // Four arc-length torso segment centres: Spine0, Spine1, Spine2, Chest.
     p[7] = Interpolate(torsoJoints[0], torsoJoints[1], 0.5f);
     p[8] = Interpolate(torsoJoints[1], torsoJoints[2], 0.5f);
     p[9] = Interpolate(torsoJoints[2], torsoJoints[3], 0.5f);
@@ -344,35 +343,34 @@ bool BuildSkeletonPose(
 
     p[13] = Midpoint(source[leftClavicle], source[leftUpperArm]);
     p[14] = Midpoint(source[leftUpperArm], source[leftForeArm]);
-    p[15] = Midpoint(source[leftForeArm], source[leftHand]);
-    p[16] = source[leftHand]; // wrist pivot; hand end is not sampled
+    p[15] = Midpoint(source[leftForeArm], source[leftWrist]);
+    p[16] = source[leftWrist];
     p[17] = Midpoint(source[rightClavicle], source[rightUpperArm]);
     p[18] = Midpoint(source[rightUpperArm], source[rightForeArm]);
-    p[19] = Midpoint(source[rightForeArm], source[rightHand]);
-    p[20] = source[rightHand]; // wrist pivot; hand end is not sampled
+    p[19] = Midpoint(source[rightForeArm], source[rightWrist]);
+    p[20] = source[rightWrist];
 
-    // These 20 points follow DefaultJointLayout()'s canonical link order.
     std::array<Vec3, kJointCount> jointPositions{};
-    jointPositions[0] = source[leftThigh].position;       // left hip
-    jointPositions[1] = source[leftCalf].position;        // left knee
-    jointPositions[2] = source[leftFoot].position;        // left ankle
-    jointPositions[3] = source[rightThigh].position;      // right hip
-    jointPositions[4] = source[rightCalf].position;       // right knee
-    jointPositions[5] = source[rightFoot].position;       // right ankle
-    jointPositions[6] = torsoJoints[0].position;          // pelvis / trunk root
+    jointPositions[0] = source[leftThigh].position;
+    jointPositions[1] = source[leftCalf].position;
+    jointPositions[2] = source[leftAnkle].position;
+    jointPositions[3] = source[rightThigh].position;
+    jointPositions[4] = source[rightCalf].position;
+    jointPositions[5] = source[rightAnkle].position;
+    jointPositions[6] = torsoJoints[0].position;
     jointPositions[7] = torsoJoints[1].position;
     jointPositions[8] = torsoJoints[2].position;
     jointPositions[9] = torsoJoints[3].position;
-    jointPositions[10] = torsoJoints[4].position;         // neck / chest root
-    jointPositions[11] = source[head].position;           // head pivot
-    jointPositions[12] = source[leftClavicle].position;   // left clavicle root
-    jointPositions[13] = source[leftUpperArm].position;   // left shoulder
-    jointPositions[14] = source[leftForeArm].position;    // left elbow
-    jointPositions[15] = source[leftHand].position;       // left wrist
-    jointPositions[16] = source[rightClavicle].position;  // right clavicle root
-    jointPositions[17] = source[rightUpperArm].position;  // right shoulder
-    jointPositions[18] = source[rightForeArm].position;   // right elbow
-    jointPositions[19] = source[rightHand].position;      // right wrist
+    jointPositions[10] = source[upperTorso].position;
+    jointPositions[11] = source[neck].position;
+    jointPositions[12] = source[leftClavicle].position;
+    jointPositions[13] = source[leftUpperArm].position;
+    jointPositions[14] = source[leftForeArm].position;
+    jointPositions[15] = source[leftWrist].position;
+    jointPositions[16] = source[rightClavicle].position;
+    jointPositions[17] = source[rightUpperArm].position;
+    jointPositions[18] = source[rightForeArm].position;
+    jointPositions[19] = source[rightWrist].position;
 
     const auto& layout = DefaultJointLayout();
     for (std::size_t i = 0; i < kJointCount; ++i) {
@@ -389,95 +387,6 @@ bool BuildSkeletonPose(
 
     output.valid = true;
     return true;
-}
-
-namespace {
-
-Vec3 RotatePoint(const Quat& rotation, const Vec3& vector) {
-    const Quat q = Normalize(rotation);
-    const Vec3 qv{q.x, q.y, q.z};
-    const Vec3 cross1{
-        qv.y*vector.z - qv.z*vector.y,
-        qv.z*vector.x - qv.x*vector.z,
-        qv.x*vector.y - qv.y*vector.x
-    };
-    const Vec3 cross2{
-        qv.y*cross1.z - qv.z*cross1.y,
-        qv.z*cross1.x - qv.x*cross1.z,
-        qv.x*cross1.y - qv.y*cross1.x
-    };
-    return {
-        vector.x + 2.0f*(q.w*cross1.x + cross2.x),
-        vector.y + 2.0f*(q.w*cross1.y + cross2.y),
-        vector.z + 2.0f*(q.w*cross1.z + cross2.z)
-    };
-}
-
-Vec3 LocalPointToPed(const Vec3& local, const Transform& frame) {
-    const Vec3 rotated = RotatePoint(frame.rotation, local);
-    return {
-        frame.position.x + rotated.x,
-        frame.position.y + rotated.y,
-        frame.position.z + rotated.z
-    };
-}
-
-bool BuildRagdollBoneBaseTransforms(
-    const ActiveRagdollController& controller,
-    std::array<Transform, kGtaSaBoneCount>& bones) {
-    if (!controller.IsFinite()) return false;
-    bones = {};
-    bones[0] = controller.Part(0).transform;
-
-    const auto jointCentre = [&](std::size_t jointIndex, Vec3& centre) {
-        if (jointIndex >= kJointCount) return false;
-        const JointDefinition& joint = controller.Joint(jointIndex);
-        if (joint.parent >= kPartCount || joint.child >= kPartCount) return false;
-        const Vec3 parentPoint = LocalPointToPed(
-            joint.parentAnchor, controller.Part(joint.parent).transform);
-        const Vec3 childPoint = LocalPointToPed(
-            joint.childAnchor, controller.Part(joint.child).transform);
-        centre = {
-            0.5f*(parentPoint.x + childPoint.x),
-            0.5f*(parentPoint.y + childPoint.y),
-            0.5f*(parentPoint.z + childPoint.z)
-        };
-        return IsFinite(centre);
-    };
-    const auto setJointBone = [&](std::size_t boneIndex,
-                                  std::size_t jointIndex,
-                                  std::size_t orientationPart) {
-        if (boneIndex >= bones.size() || orientationPart >= kPartCount) return false;
-        Vec3 centre{};
-        if (!jointCentre(jointIndex, centre)) return false;
-        bones[boneIndex].position = centre;
-        bones[boneIndex].rotation =
-            controller.Part(orientationPart).transform.rotation;
-        return IsValidTransform(bones[boneIndex]);
-    };
-
-    // HAnim order: pelvis, torso/head, right arm, left arm, then both legs.
-    if (!setJointBone(1, 6, 7)  ||
-        !setJointBone(2, 8, 8)  ||
-        !setJointBone(3, 10, 10) ||
-        !setJointBone(4, 11, 12) ||
-        !setJointBone(5, 16, 17) ||
-        !setJointBone(6, 17, 18) ||
-        !setJointBone(7, 18, 19) ||
-        !setJointBone(8, 19, 20) ||
-        !setJointBone(9, 12, 13) ||
-        !setJointBone(10, 13, 14) ||
-        !setJointBone(11, 14, 15) ||
-        !setJointBone(12, 15, 16) ||
-        !setJointBone(13, 0, 1) ||
-        !setJointBone(14, 1, 2) ||
-        !setJointBone(15, 2, 3) ||
-        !setJointBone(16, 3, 4) ||
-        !setJointBone(17, 4, 5) ||
-        !setJointBone(18, 5, 6)) {
-        return false;
-    }
-    return IsValidTransform(bones[0]);
 }
 
 struct BodyGeometryProfile {
