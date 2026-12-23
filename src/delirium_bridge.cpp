@@ -297,10 +297,14 @@ std::int32_t PartForGtaTag(std::int32_t tag) {
         case BONE_RIGHTHIP: return 4;
         case BONE_RIGHTKNEE: return 5;
         case BONE_RIGHTANKLE: return 6;
-        case BONE_SPINE1: return 7;
-        case BONE_UPPERTORSO: return 10;
-        case BONE_NECK: return 11;
-        case BONE_HEAD: return 12;
+        // GTA SA's pelvis/spine chain has one fewer torso node than Delirium's
+        // 21-part body. The SDK inserts its missing intermediate spine joints.
+        case BONE_PELVIS: return 7;
+        case BONE_SPINE1: return 8;
+        case BONE_UPPERTORSO: return 9;
+        // In GTA SA's ped rig BONE_HEAD is the jaw node; BONE_NECK is the
+        // actual head anchor (also used by the open-source GTA ragdoll chain).
+        case BONE_NECK: return 12;
         case BONE_LEFTUPPERTORSO: return 13;
         case BONE_LEFTSHOULDER: return 14;
         case BONE_LEFTELBOW: return 15;
@@ -322,6 +326,10 @@ bool BuildOrderedSkeleton(const SkeletonPose& pose, DeliriumSession& session, st
     const std::size_t count = pose.hanimNodeCount;
     if (!pose.valid || count == 0 || count > kMaxHAnimNodes) {
         error = "invalid HAnim node count";
+        return false;
+    }
+    if (!pose.hanimBindPoseValid) {
+        error = "neutral RpSkin bind pose is unavailable or a required physical anchor has no bind matrix";
         return false;
     }
 
@@ -373,7 +381,7 @@ bool BuildOrderedSkeleton(const SkeletonPose& pose, DeliriumSession& session, st
         session.nodeTags[rigIndex] = pose.hanimNodeTags[static_cast<std::size_t>(matrixIndex)];
         session.partMap[rigIndex] = PartForGtaTag(session.nodeTags[rigIndex]);
 
-        const Transform& local = pose.hanimLocalTransforms[static_cast<std::size_t>(matrixIndex)];
+        const Transform& local = pose.hanimBindLocalTransforms[static_cast<std::size_t>(matrixIndex)];
         if (!IsFinite(local.position) || !IsFinite(local.rotation)) {
             error = "non-finite HAnim local transform";
             return false;
@@ -394,7 +402,7 @@ bool BuildOrderedSkeleton(const SkeletonPose& pose, DeliriumSession& session, st
 
     // Normalize the host's game-unit scale to a human-sized 1.75 m body using
     // the sum of anatomical segment lengths, not the straight-line height.
-    const auto& s = pose.sourceBones;
+    const auto& s = pose.sourceBindBones;
     const float leftLeg = Distance(s[16].position,s[17].position) +
         Distance(s[17].position,s[18].position) + Distance(s[18].position,s[19].position);
     const float rightLeg = Distance(s[20].position,s[21].position) +
@@ -519,26 +527,26 @@ bool StartDeliriumRagdoll(CPed*, const SkeletonPose& pose) {
         return false;
     }
 
-    std::array<float, 63> joints{};
-    if (gApi.rigJoints(nodeCount, gSession.parentByRigIndex.data(),
-            gSession.restPositions.data(), gSession.partMap.data(), joints.data()) < 0) {
-        Log(LastError("nm_rig_joints rejected GTA SA skeleton"));
-        DestroySession();
-        return false;
-    }
-
+    // Validate the bind pose and bone map before nm_rig_joints mutates/fills
+    // the map. Upstream explicitly defines zero diagnostics as a fitting rig.
     std::array<char, 2048> rigDiagnostics{};
     const std::int32_t diagnosticCount = gApi.rigCheck(nodeCount,
         gSession.parentByRigIndex.data(), gSession.restPositions.data(),
         gSession.partMap.data(), rigDiagnostics.data(),
         static_cast<std::int32_t>(rigDiagnostics.size()));
-    if (diagnosticCount < 0 || HasCriticalRigDiagnostic(rigDiagnostics.data())) {
-        Log(std::string("Delirium rig hierarchy validation failed: ") + rigDiagnostics.data());
+    if (diagnosticCount < 0 || diagnosticCount > 0) {
+        Log(std::string("Delirium rig_check rejected bind pose/map (") +
+            std::to_string(diagnosticCount) + " issue(s)): " + rigDiagnostics.data());
         DestroySession();
         return false;
     }
-    if (diagnosticCount > 0 && rigDiagnostics[0]) {
-        Log(std::string("Delirium rig notes (non-fatal pose warnings): ") + rigDiagnostics.data());
+
+    std::array<float, 63> joints{};
+    if (gApi.rigJoints(nodeCount, gSession.parentByRigIndex.data(),
+            gSession.restPositions.data(), gSession.partMap.data(), joints.data()) < 0) {
+        Log(LastError("nm_rig_joints rejected the validated GTA SA bind pose"));
+        DestroySession();
+        return false;
     }
 
     // Build the upstream 21-part articulated body fitted to the actual GTA
