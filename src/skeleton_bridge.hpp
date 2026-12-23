@@ -10,42 +10,46 @@ struct CPed;
 
 namespace newdoll {
 
-constexpr std::size_t kGtaSaBoneCount = 19;
+constexpr std::size_t kGtaSaBoneCount = 20;
+constexpr std::size_t kMaxHAnimNodes = 128;
 
 enum HAnimNodeMatrixFlag : std::int32_t {
     HANIM_POP_PARENT_MATRIX = 0x01,
     HANIM_PUSH_PARENT_MATRIX = 0x02
 };
 
-// GTA SA HAnim bone tags (eBoneTag), not PedNode array indices.
+// GTA SA ePedBones tags, not PedNode array indices. This 20-node subset
+// includes the complete pelvis-to-head chain and the major limb pivots.
 enum GtaSaBoneTag : std::int32_t {
-    BONE_PELVIS = 1,
-    BONE_SPINE = 2,
+    BONE_PELVIS1 = 1,
+    BONE_PELVIS = 2,
     BONE_SPINE1 = 3,
-    BONE_NECK = 4,
-    BONE_HEAD = 5,
-    BONE_R_CLAVICLE = 21,
-    BONE_R_UPPER_ARM = 22,
-    BONE_R_FORE_ARM = 23,
-    BONE_R_HAND = 24,
-    BONE_L_CLAVICLE = 31,
-    BONE_L_UPPER_ARM = 32,
-    BONE_L_FORE_ARM = 33,
-    BONE_L_HAND = 34,
-    BONE_L_THIGH = 41,
-    BONE_L_CALF = 42,
-    BONE_L_FOOT = 43,
-    BONE_R_THIGH = 51,
-    BONE_R_CALF = 52,
-    BONE_R_FOOT = 53
+    BONE_UPPERTORSO = 4,
+    BONE_NECK = 5,
+    BONE_HEAD = 8,
+    BONE_RIGHTUPPERTORSO = 21,
+    BONE_RIGHTSHOULDER = 22,
+    BONE_RIGHTELBOW = 23,
+    BONE_RIGHTWRIST = 24,
+    BONE_LEFTUPPERTORSO = 31,
+    BONE_LEFTSHOULDER = 32,
+    BONE_LEFTELBOW = 33,
+    BONE_LEFTWRIST = 34,
+    BONE_LEFTHIP = 41,
+    BONE_LEFTKNEE = 42,
+    BONE_LEFTANKLE = 43,
+    BONE_RIGHTHIP = 51,
+    BONE_RIGHTKNEE = 52,
+    BONE_RIGHTANKLE = 53
 };
 
 constexpr std::array<std::int32_t, kGtaSaBoneCount> kGtaSaBoneTags = {
-    BONE_PELVIS, BONE_SPINE, BONE_SPINE1, BONE_NECK, BONE_HEAD,
-    BONE_R_CLAVICLE, BONE_R_UPPER_ARM, BONE_R_FORE_ARM, BONE_R_HAND,
-    BONE_L_CLAVICLE, BONE_L_UPPER_ARM, BONE_L_FORE_ARM, BONE_L_HAND,
-    BONE_L_THIGH, BONE_L_CALF, BONE_L_FOOT,
-    BONE_R_THIGH, BONE_R_CALF, BONE_R_FOOT
+    BONE_PELVIS1, BONE_PELVIS, BONE_SPINE1, BONE_UPPERTORSO, BONE_NECK,
+    BONE_HEAD,
+    BONE_RIGHTUPPERTORSO, BONE_RIGHTSHOULDER, BONE_RIGHTELBOW, BONE_RIGHTWRIST,
+    BONE_LEFTUPPERTORSO, BONE_LEFTSHOULDER, BONE_LEFTELBOW, BONE_LEFTWRIST,
+    BONE_LEFTHIP, BONE_LEFTKNEE, BONE_LEFTANKLE,
+    BONE_RIGHTHIP, BONE_RIGHTKNEE, BONE_RIGHTANKLE
 };
 
 struct SkeletonJointAnchor {
@@ -63,6 +67,13 @@ struct SkeletonPose {
     // Original ped-local HAnim transforms, kept apart from the reduced
     // 21-part physics skeleton.
     std::array<Transform, kGtaSaBoneCount> sourceBones{};
+    // Current-frame local transforms for every HAnim matrix node. The parent
+    // links are indexed by RpHAnimHierarchy matrix-array index.
+    std::array<Transform, kMaxHAnimNodes> hanimLocalTransforms{};
+    std::array<std::int32_t, kMaxHAnimNodes> hanimParentIndices{};
+    std::array<std::int32_t, kMaxHAnimNodes> hanimNodeTags{};
+    std::size_t hanimNodeCount = 0;
+    bool hanimMatricesWorldSpace = true;
     bool valid = false;
 };
 
@@ -111,6 +122,13 @@ bool BuildGtaSaRagdollPose(
     const ActiveRagdollController& controller,
     const GtaSaRagdollPoseCalibration& calibration,
     std::array<Transform, kGtaSaBoneCount>& output);
+
+// Applies mapped ragdoll transforms to the full HAnim hierarchy while
+// preserving each unmapped node's current parent-local transform.
+bool BuildHAnimHierarchyPose(
+    const SkeletonPose& sourcePose,
+    const std::array<Transform, kGtaSaBoneCount>& boneTargets,
+    std::array<Transform, kMaxHAnimNodes>& output);
 
 
 // Input order is exactly kGtaSaBoneTags. Source transforms are local to the
@@ -228,6 +246,7 @@ bool CaptureGtaSaSkeletonPose(
 // node matrices after animation has updated them for the current render frame.
 bool WriteGtaSaRagdollPose(
     CPed* ped,
+    const SkeletonPose& currentPose,
     const ActiveRagdollController& controller,
     const GtaSaRagdollPoseCalibration& calibration);
 
