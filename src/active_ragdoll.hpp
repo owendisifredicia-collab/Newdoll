@@ -137,6 +137,7 @@ private:
     std::array<Vec3, kPartCount> targetPositions_{};
     std::array<Vec3, kPartCount> targetGoalPositions_{};
     std::array<Vec3, kPartCount> targetVelocities_{};
+    std::array<float, kPartCount> targetInterpolationRemaining_{};
     std::array<JointDefinition, kJointCount> joints_{};
     std::array<Quat, kJointCount> capturedTargets_{};
     ControllerSettings settings_{};
