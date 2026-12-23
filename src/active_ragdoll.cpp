@@ -410,7 +410,10 @@ void ActiveRagdollController::SolveBodyContacts(StepStats& stats) {
             ignorePair[i][j] = connected[i][j];
             if (ignorePair[i][j]) continue;
             for (std::size_t middle = 0; middle < kPartCount; ++middle) {
-                if (connected[i][middle] && connected[middle][j]) {
+                // A disabled intermediate proxy means the two remaining
+                // enabled bodies are no longer adjacent through a live body.
+                if (parts_[middle].enabled &&
+                    connected[i][middle] && connected[middle][j]) {
                     ignorePair[i][j] = true;
                     break;
                 }
