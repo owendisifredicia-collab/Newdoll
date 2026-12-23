@@ -629,6 +629,17 @@ bool WriteGtaSaRagdollPose(
             Transform worldTarget{};
             if (!localToWorld(target,worldTarget)) return false;
             target=worldTarget;
+        } else {
+            const std::int32_t parent = currentPose.hanimParentIndices[index];
+            if (parent >= 0) {
+                Transform localTarget{};
+                if (static_cast<std::size_t>(parent) >= currentPose.hanimNodeCount ||
+                    !WorldToLocalTransform(
+                        target, nodeTargets[static_cast<std::size_t>(parent)], localTarget)) {
+                    return false;
+                }
+                target = localTarget;
+            }
         }
         RwMatrix candidate=matrices[index];
         if (!toMatrix(target,candidate)) return false;
