@@ -9,6 +9,7 @@
 #include "src/skeleton_bridge.hpp"
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdarg>
@@ -22,32 +23,120 @@ FILE* gLogFile = nullptr;
 bool gLogBoneOrientations = true;
 bool gLogJointAnchors = true;
 bool gLogControllerBinding = true;
-bool gProbeBodyCollision = true;
+bool gPersistentPhysics = true;
+
+newdoll::ActiveRagdollController gPlayerPhysicsController;
+CPed* gPlayerPhysicsPed = nullptr;
+bool gPlayerPhysicsReady = false;
+bool gHavePlayerPhysicsTick = false;
+std::chrono::steady_clock::time_point gLastPlayerPhysicsTick{};
+
+std::uint32_t gPhysicsFrameCount = 0;
+std::uint32_t gPhysicsSubsteps = 0;
+std::uint32_t gPhysicsPairsTested = 0;
+std::uint32_t gPhysicsContacts = 0;
+std::uint32_t gPhysicsClampedAnchors = 0;
+float gPhysicsMaxPartShift = 0.0f;
+float gPhysicsTotalDelta = 0.0f;
 
 void LogBoth(const char* format, ...);
 
-void RunBodyCollisionProbe(newdoll::ActiveRagdollController& controller)
+void ResetPhysicsSummary()
 {
-    newdoll::ControllerSettings settings{};
-    settings.gravity = {0.0f, 0.0f, 0.0f};
-    settings.groundCollision = false;
-    settings.bodyCollision = true;
-    settings.muscleMotors = false;
-    settings.linearDamping = 0.0f;
-    settings.angularDamping = 0.0f;
-    controller.SetSettings(settings);
+    gPhysicsFrameCount = 0;
+    gPhysicsSubsteps = 0;
+    gPhysicsPairsTested = 0;
+    gPhysicsContacts = 0;
+    gPhysicsClampedAnchors = 0;
+    gPhysicsMaxPartShift = 0.0f;
+    gPhysicsTotalDelta = 0.0f;
+}
+
+bool AdvancePersistentPlayerPhysics(
+    CPed* ped,
+    const newdoll::SkeletonPose& pose,
+    std::chrono::steady_clock::time_point now)
+{
+    if (!ped || !pose.valid) return false;
+
+    if (gPlayerPhysicsPed != ped) {
+        gPlayerPhysicsPed = ped;
+        gPlayerPhysicsReady = false;
+        gHavePlayerPhysicsTick = false;
+        ResetPhysicsSummary();
+    }
+
+    if (!gPlayerPhysicsReady) {
+        newdoll::ActiveRagdollController initialController;
+        newdoll::SkeletonControllerBindingDiagnostics binding{};
+        if (!newdoll::InitializeControllerFromSkeletonPose(
+                initialController, pose, &binding)) {
+            return false;
+        }
+
+        newdoll::ControllerSettings settings{};
+        // The sampled pose is ped-local. Keep this shadow simulation free of
+        // world gravity/floor contact until a world-space ped transform and
+        // safe skeleton write-back are implemented.
+        settings.gravity = {0.0f, 0.0f, 0.0f};
+        settings.groundCollision = false;
+        settings.bodyCollision = true;
+        settings.muscleMotors = true;
+        initialController.SetSettings(settings);
+
+        gPlayerPhysicsController = initialController;
+        gPlayerPhysicsPed = ped;
+        gPlayerPhysicsReady = true;
+        gLastPlayerPhysicsTick = now;
+        gHavePlayerPhysicsTick = true;
+        ResetPhysicsSummary();
+
+        LogBoth(
+            "Persistent player physics initialized: %u parts, %u joints, 16 capsule axes, 5 sphere proxies, mass %.2f kg, anchor mismatch %.6f; body collision=1, 60 Hz, ped-local shadow mode, matrix write-back=0.",
+            static_cast<unsigned>(binding.boundPartCount),
+            static_cast<unsigned>(binding.boundJointCount),
+            binding.totalMassKg,
+            binding.maxAnchorMismatch
+        );
+        return true;
+    }
+
+    if (!newdoll::UpdateControllerMuscleTargetsFromSkeletonPose(
+            gPlayerPhysicsController, pose)) {
+        LogBoth("Persistent player physics paused: invalid animation target pose.");
+        gHavePlayerPhysicsTick = false;
+        return false;
+    }
+
+    float frameDelta = newdoll::kFixedStep;
+    if (gHavePlayerPhysicsTick) {
+        frameDelta = std::chrono::duration<float>(
+            now - gLastPlayerPhysicsTick).count();
+        if (!std::isfinite(frameDelta) || frameDelta < 0.0f) {
+            frameDelta = 0.0f;
+        }
+    }
+    gLastPlayerPhysicsTick = now;
+    gHavePlayerPhysicsTick = true;
 
     std::array<newdoll::Vec3, newdoll::kPartCount> before{};
     for (std::size_t i = 0; i < newdoll::kPartCount; ++i) {
-        before[i] = controller.Part(i).transform.position;
+        before[i] = gPlayerPhysicsController.Part(i).transform.position;
     }
 
     newdoll::StepStats stats{};
-    const bool stepped = controller.Step(newdoll::kFixedStep, &stats);
+    if (!gPlayerPhysicsController.Step(frameDelta, &stats) ||
+        !gPlayerPhysicsController.IsFinite()) {
+        LogBoth("ERROR: Persistent player physics became non-finite; shadow simulation reset.");
+        gPlayerPhysicsReady = false;
+        gHavePlayerPhysicsTick = false;
+        ResetPhysicsSummary();
+        return false;
+    }
 
     float maxPartShift = 0.0f;
     for (std::size_t i = 0; i < newdoll::kPartCount; ++i) {
-        const auto& after = controller.Part(i).transform.position;
+        const auto& after = gPlayerPhysicsController.Part(i).transform.position;
         const float dx = after.x - before[i].x;
         const float dy = after.y - before[i].y;
         const float dz = after.z - before[i].z;
@@ -55,15 +144,29 @@ void RunBodyCollisionProbe(newdoll::ActiveRagdollController& controller)
         if (shift > maxPartShift) maxPartShift = shift;
     }
 
-    LogBoth(
-        "BodyCollision runtime probe: enabled=1 Step=%d substeps=%u testedPairs=%u contacts=%u maxPartShift=%.5f gu finite=%d (temporary pose only; game matrix write-back=0).",
-        stepped ? 1 : 0,
-        static_cast<unsigned>(stats.substeps),
-        static_cast<unsigned>(stats.bodyPairsTested),
-        static_cast<unsigned>(stats.bodyContacts),
-        maxPartShift,
-        stats.finite ? 1 : 0
-    );
+    ++gPhysicsFrameCount;
+    gPhysicsSubsteps += stats.substeps;
+    gPhysicsPairsTested += stats.bodyPairsTested;
+    gPhysicsContacts += stats.bodyContacts;
+    gPhysicsClampedAnchors += stats.clampedAnchors;
+    gPhysicsMaxPartShift = std::max(gPhysicsMaxPartShift, maxPartShift);
+    gPhysicsTotalDelta += frameDelta;
+
+    if (gPhysicsFrameCount >= 120) {
+        LogBoth(
+            "Persistent physics summary: frames=%u substeps=%u testedPairs=%u contacts=%u clampedAnchors=%u maxPartShift=%.5f gu avgFrameDelta=%.5f finite=1 controllerRetained=1 matrixWriteBack=0.",
+            static_cast<unsigned>(gPhysicsFrameCount),
+            static_cast<unsigned>(gPhysicsSubsteps),
+            static_cast<unsigned>(gPhysicsPairsTested),
+            static_cast<unsigned>(gPhysicsContacts),
+            static_cast<unsigned>(gPhysicsClampedAnchors),
+            gPhysicsMaxPartShift,
+            gPhysicsTotalDelta / static_cast<float>(gPhysicsFrameCount)
+        );
+        ResetPhysicsSummary();
+    }
+
+    return true;
 }
 
 void OpenFileLog()
@@ -122,8 +225,8 @@ ON_MOD_LOAD()
         cfg->GetBool("log_joint_anchors", true, "Diagnostics");
     gLogControllerBinding =
         cfg->GetBool("log_controller_binding", true, "Diagnostics");
-    gProbeBodyCollision =
-        cfg->GetBool("probe_body_collision", true, "Diagnostics");
+    gPersistentPhysics =
+        cfg->GetBool("persistent_physics", true, "Runtime");
     cfg->Save();
 
     if (!enabled) {
@@ -137,73 +240,71 @@ ON_MOD_LOAD()
     }
 
     LogBoth("Active-ragdoll core initialized (21 parts / 20 joints, 60 Hz).");
-    LogBoth("Skeleton sampler is read-only; diagnostic physics steps never write matrices back to GTA.");
-    LogBoth("Body-collision runtime probe %s.", gProbeBodyCollision ? "enabled" : "disabled");
+    LogBoth("Persistent player physics %s.", gPersistentPhysics ? "enabled" : "disabled");
+    LogBoth("Runtime currently uses a ped-local shadow simulation; game matrix write-back is disabled.");
 
-    if (probePlayerSkeleton) {
-        Events::pedPreRenderEvent += [](CPed* ped) {
+    if (probePlayerSkeleton || gPersistentPhysics) {
+        Events::pedPreRenderEvent += [probePlayerSkeleton](CPed* ped) {
             if (!ped || !ped->IsPlayer()) return;
 
-            // PreRenderAfterTest has already updated the ped's HAnim matrices.
-            // Sample infrequently to keep the diagnostic cheap and readable.
+            // PreRenderAfterTest has updated the ped's HAnim matrices.
+            // Physics advances every callback; verbose diagnostics stay throttled.
             static unsigned int playerPreRenderCount = 0;
-            if (++playerPreRenderCount < 120) return;
-            playerPreRenderCount = 0;
+            const bool logPoseSample = (++playerPreRenderCount % 120u) == 0u;
+            const auto now = std::chrono::steady_clock::now();
+
+            if (gPersistentPhysics && gPlayerPhysicsPed != ped) {
+                gPlayerPhysicsPed = ped;
+                gPlayerPhysicsReady = false;
+                gHavePlayerPhysicsTick = false;
+                ResetPhysicsSummary();
+            }
 
             newdoll::SkeletonPose pose{};
             newdoll::SkeletonProbeDiagnostics diagnostics{};
             if (!newdoll::CaptureGtaSaSkeletonPose(ped, pose, &diagnostics)) {
-                LogBoth(
-                    "HAnim probe FAILED: %s | valid bones %u/%u | world-to-local %d | tag %d | index %d | nodeID %d | hierarchy flags 0x%X nodes %d | local/raw matrix pos %.2f %.2f %.2f | ped pos %.2f %.2f %.2f",
-                    newdoll::SkeletonProbeFailureName(diagnostics.failure),
-                    static_cast<unsigned>(diagnostics.validBoneCount),
-                    static_cast<unsigned>(newdoll::kGtaSaBoneCount),
-                    diagnostics.worldToLocalApplied ? 1 : 0,
-                    diagnostics.failedBoneTag,
-                    diagnostics.nodeIndex,
-                    diagnostics.resolvedNodeTag,
-                    static_cast<unsigned>(diagnostics.hierarchyFlags),
-                    diagnostics.hierarchyNodeCount,
-                    diagnostics.failedMatrixPosition.x,
-                    diagnostics.failedMatrixPosition.y,
-                    diagnostics.failedMatrixPosition.z,
-                    diagnostics.pedWorldPosition.x,
-                    diagnostics.pedWorldPosition.y,
-                    diagnostics.pedWorldPosition.z
-                );
+                if (gPersistentPhysics) {
+                    gLastPlayerPhysicsTick = now;
+                    gHavePlayerPhysicsTick = true;
+                }
+                if (logPoseSample) {
+                    LogBoth(
+                        "HAnim probe FAILED: %s | valid bones %u/%u | world-to-local %d | tag %d | index %d | nodeID %d | hierarchy flags 0x%X nodes %d | local/raw matrix pos %.2f %.2f %.2f | ped pos %.2f %.2f %.2f",
+                        newdoll::SkeletonProbeFailureName(diagnostics.failure),
+                        static_cast<unsigned>(diagnostics.validBoneCount),
+                        static_cast<unsigned>(newdoll::kGtaSaBoneCount),
+                        diagnostics.worldToLocalApplied ? 1 : 0,
+                        diagnostics.failedBoneTag,
+                        diagnostics.nodeIndex,
+                        diagnostics.resolvedNodeTag,
+                        static_cast<unsigned>(diagnostics.hierarchyFlags),
+                        diagnostics.hierarchyNodeCount,
+                        diagnostics.failedMatrixPosition.x,
+                        diagnostics.failedMatrixPosition.y,
+                        diagnostics.failedMatrixPosition.z,
+                        diagnostics.pedWorldPosition.x,
+                        diagnostics.pedWorldPosition.y,
+                        diagnostics.pedWorldPosition.z
+                    );
+                }
                 return;
             }
 
-            if (gLogControllerBinding || gProbeBodyCollision) {
+            if (gPersistentPhysics) {
+                AdvancePersistentPlayerPhysics(ped, pose, now);
+            }
+
+            if (!probePlayerSkeleton || !logPoseSample) return;
+
+            if (!gPersistentPhysics && gLogControllerBinding) {
                 static unsigned int bindingSampleCount = 0;
-                const bool logBinding =
-                    gLogControllerBinding && ((bindingSampleCount++ % 3u) == 0u);
-                if (logBinding || gProbeBodyCollision) {
+                if ((bindingSampleCount++ % 3u) == 0u) {
                     newdoll::ActiveRagdollController calibrationController;
                     newdoll::SkeletonControllerBindingDiagnostics binding{};
                     if (newdoll::InitializeControllerFromSkeletonPose(
                             calibrationController, pose, &binding)) {
-                        if (logBinding) {
-                            LogBoth(
-                                "Controller pose binding OK: %u/%u parts, %u/%u joints, %u measured capsule axes, %u terminal sphere proxies, mass %.2f kg, spans %.3f-%.3f gu, max anchor mismatch %.6f.",
-                                static_cast<unsigned>(binding.boundPartCount),
-                                static_cast<unsigned>(newdoll::kPartCount),
-                                static_cast<unsigned>(binding.boundJointCount),
-                                static_cast<unsigned>(newdoll::kJointCount),
-                                static_cast<unsigned>(binding.measuredCapsuleAxisCount),
-                                static_cast<unsigned>(binding.terminalSphereProxyCount),
-                                binding.totalMassKg,
-                                binding.minMeasuredSpan,
-                                binding.maxMeasuredSpan,
-                                binding.maxAnchorMismatch
-                            );
-                        }
-                        if (gProbeBodyCollision) {
-                            RunBodyCollisionProbe(calibrationController);
-                        }
-                    } else {
                         LogBoth(
-                            "Controller pose binding FAILED: %u/%u parts, %u/%u joints, %u axes, %u spheres, mass %.2f kg, spans %.3f-%.3f gu, max anchor mismatch %.6f.",
+                            "Controller pose binding OK: %u/%u parts, %u/%u joints, %u measured capsule axes, %u terminal sphere proxies, mass %.2f kg, spans %.3f-%.3f gu, max anchor mismatch %.6f.",
                             static_cast<unsigned>(binding.boundPartCount),
                             static_cast<unsigned>(newdoll::kPartCount),
                             static_cast<unsigned>(binding.boundJointCount),
@@ -215,6 +316,8 @@ ON_MOD_LOAD()
                             binding.maxMeasuredSpan,
                             binding.maxAnchorMismatch
                         );
+                    } else {
+                        LogBoth("Controller pose binding FAILED.");
                     }
                 }
             }
