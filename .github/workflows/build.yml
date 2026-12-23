@@ -70,7 +70,7 @@ jobs:
             -o third_party/libdelirium_room.so
           sha256sum third_party/libdelirium_room.so
           readelf -h third_party/libdelirium_room.so | grep -q "AArch64"
-          for symbol in nm_version nm_core_version nm_number_schema nm_numbers_are_provisional nm_unlock_own nm_own_character nm_init_character nm_agent_task_relax nm_agent_hold nm_agent_follow nm_msg_send_text nm_rig_joints nm_rig_check nm_rig_create nm_rig_take nm_rig_pose nm_rig_incoming; do
+          for symbol in nm_version nm_core_version nm_number_schema nm_numbers_are_provisional nm_unlock_own nm_own_character nm_init_character nm_agent_task_relax nm_agent_follow nm_agent_psanimate_configure nm_agent_psanimate_pose nm_agent_has_fallen nm_agent_get_com nm_world_set_mesh nm_msg_send_text nm_rig_joints nm_rig_check nm_rig_create nm_rig_take nm_rig_pose nm_rig_incoming; do
             nm -D --defined-only third_party/libdelirium_room.so | grep -q " $symbol$" || { echo "Missing Delirium SDK export: $symbol"; exit 1; }
           done
 
@@ -106,9 +106,12 @@ jobs:
 
           This package uses the upstream no-game SDK profile and provisional
           physics-number replacements. It does not contain GTA IV game files.
-          The current Newdoll adapter provides a local flat floor only; it does
-          not yet convert the GTA SA world, vehicles, or moving objects into
-          Delirium collision geometry.
+          Newdoll samples a 9x9 local GTA ground heightfield from buildings,
+          vehicles, and objects around the player, and refreshes it as the ped
+          moves. The patch freezes when a fallen body settles to avoid moving
+          support under a downed ragdoll. This is ground-height collision only:
+          vertical walls, full vehicle sides, arbitrary 3D collision meshes,
+          and independently moving dynamic-object contact are not yet covered.
 
           Open Delirium++ source pinned at:
           https://github.com/lucsss86/Open-Delirium-PlusPlus/tree/2ff3653bf97b6edf44e1572fbdea45a8fd4b871c
