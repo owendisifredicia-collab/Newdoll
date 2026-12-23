@@ -230,7 +230,9 @@ void ActiveRagdollController::Reset() {
         targetPositions_[i] = parts_[i].transform.position;
         targetGoalPositions_[i] = parts_[i].transform.position;
         targetVelocities_[i] = {};
+        requestedTargetSpeeds_[i] = 0.0f;
         targetInterpolationRemaining_[i] = 0.0f;
+        targetSpeedClamped_[i] = false;
     }
     CaptureTargetPose();
 }
@@ -248,7 +250,9 @@ bool ActiveRagdollController::SetPart(std::size_t index, const BodyPart& part) {
     targetPositions_[index] = parts_[index].transform.position;
     targetGoalPositions_[index] = parts_[index].transform.position;
     targetVelocities_[index] = {};
+    requestedTargetSpeeds_[index] = 0.0f;
     targetInterpolationRemaining_[index] = 0.0f;
+    targetSpeedClamped_[index] = false;
     return true;
 }
 
@@ -260,7 +264,10 @@ bool ActiveRagdollController::SetPartTargetPosition(
     Vec3 velocity{};
     if (deltaSeconds > kEpsilon) {
         velocity = Mul(Sub(position, targetPositions_[index]), 1.0f / deltaSeconds);
-        velocity = ClampMagnitude(velocity, 36.0f);
+        const float requestedSpeed = Length(velocity);
+        requestedTargetSpeeds_[index] = requestedSpeed;
+        targetSpeedClamped_[index] = requestedSpeed > 60.0f;
+        velocity = ClampMagnitude(velocity, 60.0f);
         targetGoalPositions_[index] = position;
         targetVelocities_[index] = velocity;
         targetInterpolationRemaining_[index] = deltaSeconds;
@@ -270,6 +277,8 @@ bool ActiveRagdollController::SetPartTargetPosition(
         targetPositions_[index] = position;
         targetGoalPositions_[index] = position;
         targetVelocities_[index] = {};
+        requestedTargetSpeeds_[index] = 0.0f;
+        targetSpeedClamped_[index] = false;
         targetInterpolationRemaining_[index] = 0.0f;
     }
     return true;
@@ -357,9 +366,9 @@ bool ActiveRagdollController::Step(float frameDelta, StepStats* outputStats) {
 }
 
 void ActiveRagdollController::FixedStep(StepStats& stats) {
-    AdvancePositionTargets();
+    AdvancePositionTargets(stats);
     if (settings_.muscleMotors) {
-        ApplyPositionMuscles();
+        ApplyPositionMuscles(stats);
         ApplyMuscleMotors();
     }
     IntegrateBodies();
@@ -403,13 +412,22 @@ void ActiveRagdollController::FixedStep(StepStats& stats) {
     for (std::size_t i = 0; i < kPartCount; ++i) {
         if (!parts_[i].enabled) continue;
         const float targetError = Length(Sub(targetPositions_[i], parts_[i].transform.position));
+        const float interpolationError = Length(
+            Sub(targetGoalPositions_[i], targetPositions_[i]));
         stats.maxTargetPositionError = std::max(stats.maxTargetPositionError, targetError);
+        stats.maxTargetInterpolationError = std::max(
+            stats.maxTargetInterpolationError, interpolationError);
     }
     if (settings_.bodyCollision) MeasureBodyContactResidual(stats);
 }
 
-void ActiveRagdollController::AdvancePositionTargets() {
+void ActiveRagdollController::AdvancePositionTargets(StepStats& stats) {
     for (std::size_t i = 0; i < kPartCount; ++i) {
+        stats.maxRequestedTargetSpeed = std::max(
+            stats.maxRequestedTargetSpeed, requestedTargetSpeeds_[i]);
+        if (targetSpeedClamped_[i] && targetInterpolationRemaining_[i] > 0.0f) {
+            ++stats.targetSpeedClampEvents;
+        }
         const Vec3 remaining = Sub(targetGoalPositions_[i], targetPositions_[i]);
         const float distance = Length(remaining);
         if (distance <= kEpsilon) {
@@ -436,7 +454,7 @@ void ActiveRagdollController::AdvancePositionTargets() {
     }
 }
 
-void ActiveRagdollController::ApplyPositionMuscles() {
+void ActiveRagdollController::ApplyPositionMuscles(StepStats& stats) {
     for (std::size_t i = 0; i < kPartCount; ++i) {
         BodyPart& part = parts_[i];
         if (!part.enabled) continue;
@@ -446,6 +464,12 @@ void ActiveRagdollController::ApplyPositionMuscles() {
         Vec3 acceleration = Add(
             Mul(positionError, settings_.positionMuscleStiffness),
             Mul(velocityError, settings_.positionMuscleDamping));
+        const float requestedAcceleration = Length(acceleration);
+        stats.maxRequestedPositionAcceleration = std::max(
+            stats.maxRequestedPositionAcceleration, requestedAcceleration);
+        if (requestedAcceleration > settings_.maxPositionAcceleration) {
+            ++stats.positionAccelerationClampEvents;
+        }
         acceleration = ClampMagnitude(acceleration, settings_.maxPositionAcceleration);
         part.velocity = Add(part.velocity, Mul(acceleration, kFixedStep));
     }
