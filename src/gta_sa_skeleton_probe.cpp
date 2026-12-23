@@ -124,6 +124,295 @@ void RecordFailure(
     diagnostics.nodeIndex = nodeIndex;
 }
 
+Quat NormalizeQuat(const Quat& q) {
+    const float n = std::sqrt(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w);
+    if (!std::isfinite(n) || n < 1.0e-6f) return {};
+    return {q.x/n, q.y/n, q.z/n, q.w/n};
+}
+
+Quat MultiplyQuat(const Quat& a, const Quat& b) {
+    return {
+        a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
+        a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+        a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w,
+        a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z
+    };
+}
+
+Vec3 RotateVector(const Quat& input, const Vec3& v) {
+    const Quat q = NormalizeQuat(input);
+    const Vec3 u{q.x, q.y, q.z};
+    const Vec3 c1{
+        u.y*v.z-u.z*v.y,
+        u.z*v.x-u.x*v.z,
+        u.x*v.y-u.y*v.x
+    };
+    const Vec3 c2{
+        u.y*c1.z-u.z*c1.y,
+        u.z*c1.x-u.x*c1.z,
+        u.x*c1.y-u.y*c1.x
+    };
+    return {
+        v.x+2.0f*(q.w*c1.x+c2.x),
+        v.y+2.0f*(q.w*c1.y+c2.y),
+        v.z+2.0f*(q.w*c1.z+c2.z)
+    };
+}
+
+bool ComposeTransform(const Transform& parent, const Transform& local, Transform& world) {
+    if (!IsFinite(parent.position) || !IsFinite(local.position) ||
+        !IsFinite(parent.rotation) || !IsFinite(local.rotation)) return false;
+    const Quat parentRotation = NormalizeQuat(parent.rotation);
+    const Quat localRotation = NormalizeQuat(local.rotation);
+    if (!IsFinite(parentRotation) || !IsFinite(localRotation)) return false;
+    const Vec3 offset = RotateVector(parentRotation, local.position);
+    world.position = {
+        parent.position.x+offset.x,
+        parent.position.y+offset.y,
+        parent.position.z+offset.z
+    };
+    world.rotation = NormalizeQuat(MultiplyQuat(parentRotation, localRotation));
+    return IsFinite(world.position) && IsFinite(world.rotation);
+}
+
+float Distance(const Vec3& a, const Vec3& b) {
+    const float x=a.x-b.x, y=a.y-b.y, z=a.z-b.z;
+    return std::sqrt(x*x+y*y+z*z);
+}
+
+bool BuildParentOrder(
+    const std::int32_t* parents,
+    std::size_t count,
+    std::vector<std::size_t>& order) {
+    order.clear();
+    order.reserve(count);
+    std::vector<std::uint8_t> added(count, 0);
+    while (order.size() < count) {
+        bool progress = false;
+        for (std::size_t node = 0; node < count; ++node) {
+            if (added[node]) continue;
+            const std::int32_t parent = parents[node];
+            if (parent < -1 || (parent >= 0 &&
+                (static_cast<std::size_t>(parent) >= count ||
+                 !added[static_cast<std::size_t>(parent)]))) continue;
+            added[node] = 1;
+            order.push_back(node);
+            progress = true;
+        }
+        if (!progress) return false;
+    }
+    return true;
+}
+
+struct SkinBindPoseSearch {
+    RpHAnimHierarchy* hierarchy = nullptr;
+    const Transform* pedWorld = nullptr;
+    std::array<Transform, kMaxHAnimNodes>* bindWorld = nullptr;
+    std::array<bool, kMaxHAnimNodes>* haveBind = nullptr;
+    std::size_t nodeCount = 0;
+    std::size_t matchingSkinAtomics = 0;
+    std::size_t directBindNodes = 0;
+    std::size_t conflictingBindNodes = 0;
+};
+
+RpAtomic* CollectSkinBindPose(RpAtomic* atomic, void* userData) {
+    auto* search = static_cast<SkinBindPoseSearch*>(userData);
+    if (!search || !atomic || !search->hierarchy ||
+        RpSkinAtomicGetHAnimHierarchy(atomic) != search->hierarchy) return atomic;
+
+    RpGeometry* geometry = RpAtomicGetGeometry(atomic);
+    if (!geometry) return atomic;
+    RpSkin* skin = RpSkinGeometryGetSkin(geometry);
+    if (!skin || RpSkinGetNumBones(skin) != search->nodeCount) return atomic;
+
+    const RwMatrix* inverseBoneToSkin = RpSkinGetSkinToBoneMatrices(skin);
+    RwFrame* atomicFrame = RpAtomicGetFrame(atomic);
+    RwMatrix* atomicToWorld = atomicFrame ? RwFrameGetLTM(atomicFrame) : nullptr;
+    if (!inverseBoneToSkin || !atomicToWorld) return atomic;
+
+    ++search->matchingSkinAtomics;
+    // RpSkin's inverse bind matrices share the serialized bone order with
+    // RpHAnimNodeInfo. nodeIndex is the HAnim matrix-array index; usedBoneList
+    // is only a vertex-influence compaction table, not a skeleton remap.
+    for (std::size_t skinBone = 0; skinBone < search->nodeCount; ++skinBone) {
+        const RpHAnimNodeInfo& nodeInfo = search->hierarchy->pNodeInfo[skinBone];
+        const std::int32_t matrixIndex = nodeInfo.nodeIndex;
+        if (matrixIndex < 0 ||
+            static_cast<std::size_t>(matrixIndex) >= search->nodeCount) continue;
+
+        RwMatrix boneToSkin{};
+        if (!RwMatrixInvert(&boneToSkin, &inverseBoneToSkin[skinBone])) continue;
+        RwMatrix bindWorldMatrix{};
+        if (!RwMatrixMultiply(&bindWorldMatrix, atomicToWorld, &boneToSkin)) continue;
+
+        Transform bindWorld{};
+        SkeletonProbeFailure matrixFailure = SkeletonProbeFailure::None;
+        if (!MatrixToTransform(bindWorldMatrix, bindWorld, matrixFailure)) continue;
+        Transform bindPedLocal{};
+        if (!WorldToLocalTransform(bindWorld, *search->pedWorld, bindPedLocal)) continue;
+
+        const std::size_t index = static_cast<std::size_t>(matrixIndex);
+        if (!(*search->haveBind)[index]) {
+            (*search->bindWorld)[index] = bindPedLocal;
+            (*search->haveBind)[index] = true;
+            ++search->directBindNodes;
+        } else {
+            const Transform& existing = (*search->bindWorld)[index];
+            if (Distance(existing.position, bindPedLocal.position) > 0.035f) {
+                ++search->conflictingBindNodes;
+            }
+        }
+    }
+    return atomic;
+}
+
+bool BuildNeutralHAnimBindPose(
+    CPed* ped,
+    RpHAnimHierarchy* hierarchy,
+    const std::int32_t* parentByMatrixIndex,
+    const std::int32_t* nodeTagByMatrixIndex,
+    const Transform& pedWorld,
+    const SkeletonPose& sampledPose,
+    SkeletonPose& output) {
+    const std::size_t count = sampledPose.hanimNodeCount;
+    if (!ped || !hierarchy || !parentByMatrixIndex || !nodeTagByMatrixIndex ||
+        count == 0 || count > kMaxHAnimNodes) return false;
+
+    std::vector<std::size_t> order;
+    if (!BuildParentOrder(parentByMatrixIndex, count, order)) return false;
+
+    std::array<Transform, kMaxHAnimNodes> currentWorld{};
+    for (const std::size_t node : order) {
+        const std::int32_t parent = parentByMatrixIndex[node];
+        if (parent < 0) {
+            currentWorld[node] = sampledPose.hanimLocalTransforms[node];
+        } else if (!ComposeTransform(
+                       currentWorld[static_cast<std::size_t>(parent)],
+                       sampledPose.hanimLocalTransforms[node],
+                       currentWorld[node])) {
+            return false;
+        }
+    }
+
+    std::array<Transform, kMaxHAnimNodes> bindWorld{};
+    std::array<bool, kMaxHAnimNodes> haveBind{};
+    SkinBindPoseSearch search{};
+    search.hierarchy = hierarchy;
+    search.pedWorld = &pedWorld;
+    search.bindWorld = &bindWorld;
+    search.haveBind = &haveBind;
+    search.nodeCount = count;
+    RpClumpForAllAtomics(ped->m_pRwClump, CollectSkinBindPose, &search);
+
+    // The major physical anchors must come from the mesh's neutral skin pose.
+    // If they are missing, do not silently promote a death/animation pose to bind.
+    constexpr std::array<std::int32_t, 19> kRequiredBindTags = {
+        BONE_PELVIS1, BONE_PELVIS, BONE_SPINE1, BONE_UPPERTORSO, BONE_NECK,
+        BONE_RIGHTUPPERTORSO, BONE_RIGHTSHOULDER, BONE_RIGHTELBOW, BONE_RIGHTHAND,
+        BONE_LEFTUPPERTORSO, BONE_LEFTSHOULDER, BONE_LEFTELBOW, BONE_LEFTHAND,
+        BONE_LEFTHIP, BONE_LEFTKNEE, BONE_LEFTANKLE,
+        BONE_RIGHTHIP, BONE_RIGHTKNEE, BONE_RIGHTANKLE
+    };
+    for (const std::int32_t requiredTag : kRequiredBindTags) {
+        bool found = false;
+        for (std::size_t node = 0; node < count; ++node) {
+            if (nodeTagByMatrixIndex[node] == requiredTag && haveBind[node]) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+
+    // Skin-less helper nodes (jaw details, fingers, etc.) preserve their
+    // current parent-local offset, as in Delirium's upstream Unity Bind().
+    for (const std::size_t node : order) {
+        if (haveBind[node]) continue;
+        const std::int32_t parent = parentByMatrixIndex[node];
+        if (parent < 0) bindWorld[node] = currentWorld[node];
+        else if (!ComposeTransform(
+                     bindWorld[static_cast<std::size_t>(parent)],
+                     sampledPose.hanimLocalTransforms[node],
+                     bindWorld[node])) return false;
+        haveBind[node] = true;
+    }
+
+    // Fit bind offsets to the current model scale while keeping the pelvis
+    // anchor fixed. Distances, unlike joint angles, are invariant to animation.
+    float currentLength = 0.0f;
+    float bindLength = 0.0f;
+    for (const std::size_t node : order) {
+        const std::int32_t parent = parentByMatrixIndex[node];
+        if (parent < 0) continue;
+        currentLength += Distance(
+            currentWorld[node].position,
+            currentWorld[static_cast<std::size_t>(parent)].position);
+        bindLength += Distance(
+            bindWorld[node].position,
+            bindWorld[static_cast<std::size_t>(parent)].position);
+    }
+    if (!std::isfinite(currentLength) || !std::isfinite(bindLength) ||
+        currentLength < 0.25f || bindLength < 0.25f) return false;
+    const float grow = currentLength / bindLength;
+    if (!std::isfinite(grow) || grow < 0.5f || grow > 2.0f) return false;
+
+    std::size_t pelvisNode = count;
+    for (std::size_t node = 0; node < count; ++node) {
+        if (nodeTagByMatrixIndex[node] == BONE_PELVIS1) {
+            pelvisNode = node;
+            break;
+        }
+    }
+    if (pelvisNode == count) return false;
+    const Vec3 bindHip = bindWorld[pelvisNode].position;
+    for (const std::size_t node : order) {
+        Vec3& p = bindWorld[node].position;
+        p = {
+            bindHip.x + (p.x-bindHip.x)*grow,
+            bindHip.y + (p.y-bindHip.y)*grow,
+            bindHip.z + (p.z-bindHip.z)*grow
+        };
+    }
+
+    // Convert the neutral world frames back into parent-local transforms and
+    // verify reconstruction before allowing the Delirium adapter to consume them.
+    for (const std::size_t node : order) {
+        const std::int32_t parent = parentByMatrixIndex[node];
+        if (parent < 0) {
+            output.hanimBindLocalTransforms[node] = bindWorld[node];
+        } else if (!WorldToLocalTransform(
+                       bindWorld[node],
+                       bindWorld[static_cast<std::size_t>(parent)],
+                       output.hanimBindLocalTransforms[node])) {
+            return false;
+        }
+        Transform rebuilt{};
+        if (parent < 0) rebuilt = output.hanimBindLocalTransforms[node];
+        else if (!ComposeTransform(
+                     bindWorld[static_cast<std::size_t>(parent)],
+                     output.hanimBindLocalTransforms[node],
+                     rebuilt)) return false;
+        if (Distance(rebuilt.position, bindWorld[node].position) > 0.002f) return false;
+    }
+
+    for (std::size_t source = 0; source < kGtaSaBoneCount; ++source) {
+        const std::int32_t tag = kGtaSaBoneTags[source];
+        bool found = false;
+        for (std::size_t node = 0; node < count; ++node) {
+            if (nodeTagByMatrixIndex[node] == tag) {
+                output.sourceBindBones[source] = bindWorld[node];
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+
+    output.hanimBindBoneCount = search.directBindNodes;
+    output.hanimBindPoseValid = true;
+    return true;
+}
+
 } // namespace
 
 const char* SkeletonProbeFailureName(SkeletonProbeFailure failure) {
