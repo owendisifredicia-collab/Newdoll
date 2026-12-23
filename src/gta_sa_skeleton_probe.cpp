@@ -803,6 +803,8 @@ bool CaptureGtaSaSkeletonPose(
     output.hanimNodeCount = hierarchyNodeCount;
     output.hanimMatricesWorldSpace = hierarchyIsWorldSpace;
 
+    std::size_t matchingSkinAtomics = 0;
+    std::size_t conflictingBindNodes = 0;
     const bool bindCacheMatches =
         gBindPoseCache.valid &&
         gBindPoseCache.ped == ped &&
@@ -814,6 +816,8 @@ bool CaptureGtaSaSkeletonPose(
         output.sourceBindBones = gBindPoseCache.sourceBones;
         output.hanimBindBoneCount = gBindPoseCache.directNodeCount;
         output.hanimBindPoseValid = true;
+        matchingSkinAtomics = gBindPoseCache.matchingSkinAtomics;
+        conflictingBindNodes = gBindPoseCache.conflictingNodes;
     } else {
         Transform pedWorldForBind = pedWorldTransform;
         bool pedWorldForBindValid = hierarchyIsWorldSpace;
@@ -831,8 +835,6 @@ bool CaptureGtaSaSkeletonPose(
             }
         }
 
-        std::size_t matchingSkinAtomics = 0;
-        std::size_t conflictingBindNodes = 0;
         output.hanimBindPoseValid = pedWorldForBindValid &&
             BuildNeutralHAnimBindPose(
                 ped,
@@ -859,6 +861,8 @@ bool CaptureGtaSaSkeletonPose(
     }
     report.bindPoseValid = output.hanimBindPoseValid;
     report.bindPoseDirectNodeCount = output.hanimBindBoneCount;
+    report.bindPoseSkinAtomicCount = matchingSkinAtomics;
+    report.bindPoseConflictCount = conflictingBindNodes;
     return true;
 }
 
