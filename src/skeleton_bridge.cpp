@@ -420,8 +420,8 @@ Vec3 LocalPointToPed(const Vec3& local, const Transform& frame) {
     };
 }
 
-} // namespace
-
+// Keep the geometry profile and joint-anchor lookup in this same private
+// namespace; the public controller initializer follows their closing brace.
 bool BuildRagdollBoneBaseTransforms(
     const ActiveRagdollController& controller,
     std::array<Transform, kGtaSaBoneCount>& bones) {
