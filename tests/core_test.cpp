@@ -192,6 +192,40 @@ int main() {
     assert(positionMotor.Part(0).transform.position.x < 0.55f);
     assert(positionStats.maxTargetPositionError > 0.0f);
 
+    // A render-sampled animation target belongs to the end of the render
+    // interval. One 60 Hz physics substep must only advance halfway through a
+    // 30 Hz sample interval, rather than teleporting the target to its endpoint.
+    ActiveRagdollController interpolatedTarget;
+    disableAllParts(interpolatedTarget);
+    interpolatedTarget.SetSettings(motorSettings);
+    assert(interpolatedTarget.SetPart(0, trackedBody));
+    assert(interpolatedTarget.SetPartTargetPosition(
+        0, {0.5f, 0.0f, 1.0f}, 1.0f / 30.0f));
+    StepStats interpolationStats{};
+    assert(interpolatedTarget.Step(kFixedStep, &interpolationStats));
+    assert(interpolationStats.maxTargetPositionError > 0.10f);
+    assert(interpolationStats.maxTargetPositionError < 0.30f);
+
+    // The servo must follow a moving target faster than the old 12 GU/s cap.
+    // The target is sampled at 30 Hz while physics advances at 60 Hz.
+    ActiveRagdollController movingPoseMotor;
+    disableAllParts(movingPoseMotor);
+    movingPoseMotor.SetSettings(motorSettings);
+    assert(movingPoseMotor.SetPart(0, trackedBody));
+    StepStats movingStats{};
+    for (int callback = 0; callback < 120; ++callback) {
+        const float targetX =
+            static_cast<float>(callback + 1) * (16.0f / 30.0f);
+        assert(movingPoseMotor.SetPartTargetPosition(
+            0, {targetX, 0.0f, 1.0f}, 1.0f / 30.0f));
+        assert(movingPoseMotor.Step(1.0f / 30.0f, &movingStats));
+    }
+    const float movingTargetError =
+        64.0f - movingPoseMotor.Part(0).transform.position.x;
+    assert(std::fabs(movingTargetError) < 0.50f);
+    assert(movingPoseMotor.Part(0).velocity.x > 15.0f);
+    assert(movingPoseMotor.Part(0).velocity.x < 17.0f);
+
     // Angular PD output is a bounded relative acceleration. The capsule
     // length participates in inertia, so the shorter/lighter sphere rotates
     // more than the long capsule while their relative speed remains bounded.
