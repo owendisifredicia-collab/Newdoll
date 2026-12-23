@@ -882,25 +882,26 @@ bool UpdateControllerMuscleTargetsFromSkeletonPose(
 
 const char* GtaSaBoneName(std::int32_t boneTag) {
     switch (boneTag) {
+        case BONE_PELVIS1: return "Pelvis1";
         case BONE_PELVIS: return "Pelvis";
-        case BONE_SPINE: return "Spine";
         case BONE_SPINE1: return "Spine1";
+        case BONE_UPPERTORSO: return "UpperTorso";
         case BONE_NECK: return "Neck";
         case BONE_HEAD: return "Head";
-        case BONE_R_CLAVICLE: return "RightClavicle";
-        case BONE_R_UPPER_ARM: return "RightUpperArm";
-        case BONE_R_FORE_ARM: return "RightForearm";
-        case BONE_R_HAND: return "RightHand";
-        case BONE_L_CLAVICLE: return "LeftClavicle";
-        case BONE_L_UPPER_ARM: return "LeftUpperArm";
-        case BONE_L_FORE_ARM: return "LeftForearm";
-        case BONE_L_HAND: return "LeftHand";
-        case BONE_L_THIGH: return "LeftThigh";
-        case BONE_L_CALF: return "LeftCalf";
-        case BONE_L_FOOT: return "LeftFoot";
-        case BONE_R_THIGH: return "RightThigh";
-        case BONE_R_CALF: return "RightCalf";
-        case BONE_R_FOOT: return "RightFoot";
+        case BONE_RIGHTUPPERTORSO: return "RightUpperTorso";
+        case BONE_RIGHTSHOULDER: return "RightShoulder";
+        case BONE_RIGHTELBOW: return "RightElbow";
+        case BONE_RIGHTWRIST: return "RightWrist";
+        case BONE_LEFTUPPERTORSO: return "LeftUpperTorso";
+        case BONE_LEFTSHOULDER: return "LeftShoulder";
+        case BONE_LEFTELBOW: return "LeftElbow";
+        case BONE_LEFTWRIST: return "LeftWrist";
+        case BONE_LEFTHIP: return "LeftHip";
+        case BONE_LEFTKNEE: return "LeftKnee";
+        case BONE_LEFTANKLE: return "LeftAnkle";
+        case BONE_RIGHTHIP: return "RightHip";
+        case BONE_RIGHTKNEE: return "RightKnee";
+        case BONE_RIGHTANKLE: return "RightAnkle";
         default: return "Unknown";
     }
 }
