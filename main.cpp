@@ -7,6 +7,7 @@
 
 #include "src/active_ragdoll.hpp"
 #include "src/skeleton_bridge.hpp"
+#include "src/delirium_bridge.hpp"
 
 #include <algorithm>
 #include <array>
@@ -28,6 +29,9 @@ bool gLogSkeletonDiagnostics = false;
 bool gPersistentPhysics = true;
 bool gRagdollOnDeath = true;
 bool gRagdollTestMode = false;
+bool gUseDeliriumEngine = true;
+bool gDeliriumRagdollActive = false;
+bool gDeliriumFailedForPed = false;
 bool gPlayerRagdollActive = false;
 bool gRagdollWriteBackLogged = false;
 
@@ -37,6 +41,7 @@ CPed* gPlayerPhysicsPed = nullptr;
 bool gPlayerPhysicsReady = false;
 bool gHavePlayerPhysicsTick = false;
 std::chrono::steady_clock::time_point gLastPlayerPhysicsTick{};
+std::chrono::steady_clock::time_point gLastDeliriumTick{};
 
 std::uint32_t gPhysicsFrameCount = 0;
 std::uint32_t gPhysicsSubsteps = 0;
@@ -69,7 +74,23 @@ bool ActivatePlayerRagdoll(
     const newdoll::SkeletonPose& pose,
     bool keepAnimationMuscles)
 {
-    if (!gPlayerPhysicsReady || !pose.valid || gPlayerRagdollActive) return false;
+    if (!pose.valid || gPlayerRagdollActive) return false;
+
+    if (gUseDeliriumEngine && !gDeliriumFailedForPed &&
+        newdoll::DeliriumEngineAvailable() && gPlayerPhysicsPed) {
+        if (newdoll::StartDeliriumRagdoll(gPlayerPhysicsPed, pose)) {
+            gDeliriumRagdollActive = true;
+            gPlayerRagdollActive = true;
+            gLastDeliriumTick = std::chrono::steady_clock::now();
+            gRagdollWriteBackLogged = false;
+            LogBoth("OPEN DELIRIUM++ ACTIVE: native 21-part ragdoll bound to %u GTA SA HAnim nodes; full pose write-back enabled.",
+                static_cast<unsigned>(pose.hanimNodeCount));
+            return true;
+        }
+        LogBoth("WARNING: Open Delirium++ rejected this HAnim pose; falling back to Newdoll's local controller.");
+    }
+
+    if (!gPlayerPhysicsReady) return false;
 
     // The shadow controller follows animation approximately. Recalibrate the
     // reduced physics skeleton against the exact current animation pose at
@@ -168,6 +189,9 @@ bool AdvancePersistentPlayerPhysics(
         gPlayerPhysicsPed = ped;
         gPlayerPhysicsReady = false;
         gHavePlayerPhysicsTick = false;
+        if (gDeliriumRagdollActive) newdoll::StopDeliriumRagdoll();
+        gDeliriumRagdollActive = false;
+        gDeliriumFailedForPed = false;
         gPlayerRagdollActive = false;
         gRagdollWriteBackLogged = false;
         gPlayerRagdollCalibration = {};
@@ -384,6 +408,11 @@ void LogBoth(const char* format, ...)
         std::fflush(gLogFile);
     }
 }
+ 
+void DeliriumLogForward(const char* message)
+{
+    LogBoth("[Open Delirium++] %s", message ? message : "(empty log message)");
+}
 } // namespace
 
 ON_MOD_LOAD()
@@ -406,6 +435,7 @@ ON_MOD_LOAD()
         cfg->GetBool("persistent_physics", true, "Runtime");
     gRagdollOnDeath = cfg->GetBool("ragdoll_on_death", true, "Ragdoll");
     gRagdollTestMode = cfg->GetBool("ragdoll_test_mode", false, "Ragdoll");
+    gUseDeliriumEngine = cfg->GetBool("use_delirium_engine", true, "Ragdoll");
     cfg->Save();
 
     if (!enabled) {
@@ -420,9 +450,19 @@ ON_MOD_LOAD()
 
     LogBoth("Active-ragdoll core initialized (21 parts / 20 joints, 60 Hz).");
     LogBoth("Persistent player physics %s.", gPersistentPhysics ? "enabled" : "disabled");
+    if (gUseDeliriumEngine) {
+        const char* configPath = aml ? aml->GetConfigPath() : nullptr;
+        if (newdoll::InitializeDeliriumEngine(configPath, DeliriumLogForward)) {
+            LogBoth("Open Delirium++ runtime ready; legacy physics remains available as a safe fallback.");
+        } else {
+            LogBoth("Open Delirium++ runtime unavailable; this session will use the legacy Newdoll controller.");
+        }
+    } else {
+        LogBoth("Open Delirium++ integration disabled by configuration.");
+    }
     LogBoth("Idle state follows animation; death/test handoff enables physics-owned pose write-back to HAnim.");
 
-    if (probePlayerSkeleton || gPersistentPhysics) {
+    if (probePlayerSkeleton || gPersistentPhysics || (gUseDeliriumEngine && (gRagdollOnDeath || gRagdollTestMode))) {
         Events::pedPreRenderEvent += [](CPed* ped) {
             if (!ped || !ped->IsPlayer()) return;
 
@@ -432,7 +472,10 @@ ON_MOD_LOAD()
             const bool logPoseSample = (++playerPreRenderCount % 120u) == 0u;
             const auto now = std::chrono::steady_clock::now();
 
-            if (gPersistentPhysics && gPlayerPhysicsPed != ped) {
+            if ((gPersistentPhysics || gUseDeliriumEngine) && gPlayerPhysicsPed != ped) {
+                if (gDeliriumRagdollActive) newdoll::StopDeliriumRagdoll();
+                gDeliriumRagdollActive = false;
+                gDeliriumFailedForPed = false;
                 gPlayerPhysicsPed = ped;
                 gPlayerPhysicsReady = false;
                 gHavePlayerPhysicsTick = false;
@@ -472,15 +515,45 @@ ON_MOD_LOAD()
                 return;
             }
 
-            if (gPersistentPhysics) {
-                AdvancePersistentPlayerPhysics(ped, pose, now);
+            if (gPersistentPhysics || gUseDeliriumEngine) {
+                if (gPersistentPhysics && !gDeliriumRagdollActive) {
+                    AdvancePersistentPlayerPhysics(ped, pose, now);
+                }
 
                 const bool shouldActivateRagdoll =
                     !gPlayerRagdollActive &&
                     (gRagdollTestMode || (gRagdollOnDeath && !ped->IsAlive()));
                 if (shouldActivateRagdoll) ActivatePlayerRagdoll(pose, ped->IsAlive());
 
-                if (gPlayerRagdollActive) {
+                if (gDeliriumRagdollActive) {
+                    const float frameDelta = std::chrono::duration<float>(
+                        now - gLastDeliriumTick).count();
+                    gLastDeliriumTick = now;
+                    newdoll::DeliriumPoseFrame physicsPose{};
+                    if (newdoll::DeliriumRagdollMatchesPose(pose) &&
+                        newdoll::AdvanceDeliriumRagdoll(frameDelta, physicsPose) &&
+                        newdoll::WriteGtaSaDeliriumPose(
+                            ped, pose, physicsPose.matrixIndices.data(), physicsPose.nodeCount,
+                            physicsPose.localRotations.data(), physicsPose.hipsRigIndex,
+                            physicsPose.hipsPositionMetres, physicsPose.metresPerGameUnit)) {
+                        if (!gRagdollWriteBackLogged) {
+                            LogBoth("Delirium HAnim write-back active: %u/%u hierarchy nodes driven by native rig; hips and all local joint rotations committed.",
+                                static_cast<unsigned>(physicsPose.nodeCount),
+                                static_cast<unsigned>(pose.hanimNodeCount));
+                            gRagdollWriteBackLogged = true;
+                        }
+                    } else {
+                        LogBoth("ERROR: Delirium pose handoff/write-back failed (topology changed or invalid matrix). Releasing native rig; preserving GTA animation.");
+                        newdoll::StopDeliriumRagdoll();
+                        gDeliriumRagdollActive = false;
+                        gDeliriumFailedForPed = true;
+                        gPlayerRagdollActive = false;
+                        if (gPersistentPhysics) {
+                            if (!gPlayerPhysicsReady) AdvancePersistentPlayerPhysics(ped, pose, now);
+                            ActivatePlayerRagdoll(pose, ped->IsAlive());
+                        }
+                    }
+                } else if (gPersistentPhysics && gPlayerRagdollActive) {
                     if (newdoll::WriteGtaSaRagdollPose(
                             ped, pose, gPlayerPhysicsController, gPlayerRagdollCalibration)) {
                         if (!gRagdollWriteBackLogged) {
