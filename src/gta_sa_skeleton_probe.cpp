@@ -497,20 +497,37 @@ bool CaptureGtaSaSkeletonPose(
 
 bool WriteGtaSaRagdollPose(
     CPed* ped,
+    const SkeletonPose& currentPose,
     const ActiveRagdollController& controller,
     const GtaSaRagdollPoseCalibration& calibration) {
-    if (!ped || !controller.IsFinite() || !calibration.valid ||
-        !ped->m_pRwClump) return false;
+    if (!ped || !currentPose.valid || !controller.IsFinite() ||
+        !calibration.valid || !ped->m_pRwClump) return false;
+
     HierarchySearch search{};
     RpClumpForAllAtomics(ped->m_pRwClump, FindSkinHierarchy, &search);
     RpHAnimHierarchy* hierarchy = search.hierarchy;
     if (!hierarchy || hierarchy->numNodes <= 0 ||
+        static_cast<std::size_t>(hierarchy->numNodes) != currentPose.hanimNodeCount ||
+        currentPose.hanimNodeCount > kMaxHAnimNodes ||
         !hierarchy->pNodeInfo || !hierarchy->pMatrixArray) return false;
+
     RwMatrix* matrices = RpHAnimHierarchyGetMatrixArray(hierarchy);
     if (!matrices) return false;
 
+    constexpr std::uint32_t kLocalSpaceMatrices = 0x4000u;
+    const bool localSpace =
+        (static_cast<std::uint32_t>(hierarchy->flags) & kLocalSpaceMatrices) != 0u;
+    const bool worldSpace = !localSpace;
+    if (worldSpace != currentPose.hanimMatricesWorldSpace) return false;
+
     std::array<Transform, kGtaSaBoneCount> boneTargets{};
     if (!BuildGtaSaRagdollPose(controller, calibration, boneTargets)) return false;
+
+    // Replace selected bone transforms, then rebuild every descendant from
+    // its captured parent-local transform. Writing only the 20 mapped palette
+    // entries leaves unmodelled HAnim children (head, hands, feet, etc.) stale.
+    std::array<Transform, kMaxHAnimNodes> nodeTargets{};
+    if (!BuildHAnimHierarchyPose(currentPose, boneTargets, nodeTargets)) return false;
 
     const auto normalize = [](const Quat& input, Quat& output) {
         const float norm = std::sqrt(
@@ -550,11 +567,8 @@ bool WriteGtaSaRagdollPose(
         return IsFinite(output);
     };
 
-    constexpr std::uint32_t kLocalSpaceMatrices = 0x4000u;
-    const bool localSpace =
-        (static_cast<std::uint32_t>(hierarchy->flags) & kLocalSpaceMatrices) != 0u;
     Transform pedWorld{};
-    if (!localSpace) {
+    if (worldSpace) {
         const CMatrix* pedMatrix = ped->GetMatrix();
         if (!pedMatrix) return false;
         RwMatrix rw{};
@@ -599,25 +613,24 @@ bool WriteGtaSaRagdollPose(
                IsFinite(matrix.at) && IsFinite(matrix.pos);
     };
 
-    std::array<RwInt32,kGtaSaBoneCount> indices{};
-    std::array<RwMatrix,kGtaSaBoneCount> staged{};
-    for (std::size_t i=0;i<kGtaSaBoneCount;++i) {
-        const RwInt32 index=RpHAnimIDGetIndex(
-            hierarchy,static_cast<RwInt32>(kGtaSaBoneTags[i]));
-        if(index<0||index>=hierarchy->numNodes) return false;
-        for(std::size_t j=0;j<i;++j) if(indices[j]==index) return false;
-        indices[i]=index;
-        Transform target=boneTargets[i];
-        if(!localSpace) {
+    std::array<RwMatrix,kMaxHAnimNodes> staged{};
+    for (std::size_t index = 0; index < currentPose.hanimNodeCount; ++index) {
+        Transform target = nodeTargets[index];
+        if (worldSpace) {
             Transform worldTarget{};
-            if(!localToWorld(target,worldTarget)) return false;
+            if (!localToWorld(target,worldTarget)) return false;
             target=worldTarget;
         }
         RwMatrix candidate=matrices[index];
-        if(!toMatrix(target,candidate)) return false;
-        staged[i]=candidate;
+        if (!toMatrix(target,candidate)) return false;
+        staged[index]=candidate;
     }
-    for(std::size_t i=0;i<kGtaSaBoneCount;++i) matrices[indices[i]]=staged[i];
+
+    // Commit only after every node has a valid transform.
+    for (std::size_t index = 0; index < currentPose.hanimNodeCount; ++index) {
+        matrices[index]=staged[index];
+    }
     return true;
 }
+
 } // namespace newdoll
