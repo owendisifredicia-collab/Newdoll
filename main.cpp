@@ -8,6 +8,7 @@
 #include "src/active_ragdoll.hpp"
 #include "src/skeleton_bridge.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -91,13 +92,17 @@ bool AdvancePersistentPlayerPhysics(
         gHavePlayerPhysicsTick = true;
         ResetPhysicsSummary();
 
-        LogBoth(
-            "Persistent player physics initialized: %u parts, %u joints, 16 capsule axes, 5 sphere proxies, mass %.2f kg, anchor mismatch %.6f; body collision=1, 60 Hz, ped-local shadow mode, matrix write-back=0.",
-            static_cast<unsigned>(binding.boundPartCount),
-            static_cast<unsigned>(binding.boundJointCount),
-            binding.totalMassKg,
-            binding.maxAnchorMismatch
-        );
+        if (gLogControllerBinding) {
+            LogBoth(
+                "Persistent player physics initialized: %u parts, %u joints, 16 capsule axes, 5 sphere proxies, mass %.2f kg, anchor mismatch %.6f; body collision=1, 60 Hz, ped-local shadow mode, matrix write-back=0.",
+                static_cast<unsigned>(binding.boundPartCount),
+                static_cast<unsigned>(binding.boundJointCount),
+                binding.totalMassKg,
+                binding.maxAnchorMismatch
+            );
+        } else {
+            LogBoth("Persistent player physics initialized: 21 parts, 20 joints, body collision=1, 60 Hz, ped-local shadow mode, matrix write-back=0.");
+        }
         return true;
     }
 
@@ -436,7 +441,11 @@ ON_MOD_LOAD()
                 leftFoot.z, rightFoot.z
             );
         };
-        LogBoth("Player HAnim diagnostic enabled; sampling every 120 player pre-render callbacks.");
+        LogBoth(
+            "Player pre-render callback installed: persistent physics=%s, verbose diagnostics=%s (diagnostics every 120 callbacks).",
+            gPersistentPhysics ? "on" : "off",
+            probePlayerSkeleton ? "on" : "off"
+        );
     }
 
     if (debug) {
