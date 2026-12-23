@@ -24,6 +24,8 @@ bool gLogJointAnchors = true;
 bool gLogControllerBinding = true;
 bool gProbeBodyCollision = true;
 
+void LogBoth(const char* format, ...);
+
 void RunBodyCollisionProbe(newdoll::ActiveRagdollController& controller)
 {
     newdoll::ControllerSettings settings{};
