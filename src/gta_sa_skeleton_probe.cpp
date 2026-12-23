@@ -441,29 +441,40 @@ bool CaptureGtaSaSkeletonPose(
 
 bool WriteGtaSaRagdollPose(
     CPed* ped,
-    const ActiveRagdollController& controller) {
-    if (!ped || !controller.IsFinite() || !ped->m_pRwClump) return false;
-
+    const ActiveRagdollController& controller,
+    const GtaSaRagdollPoseCalibration& calibration) {
+    if (!ped || !controller.IsFinite() || !calibration.valid ||
+        !ped->m_pRwClump) return false;
     HierarchySearch search{};
     RpClumpForAllAtomics(ped->m_pRwClump, FindSkinHierarchy, &search);
     RpHAnimHierarchy* hierarchy = search.hierarchy;
     if (!hierarchy || hierarchy->numNodes <= 0 ||
-        !hierarchy->pNodeInfo || !hierarchy->pMatrixArray) {
-        return false;
-    }
-
+        !hierarchy->pNodeInfo || !hierarchy->pMatrixArray) return false;
     RwMatrix* matrices = RpHAnimHierarchyGetMatrixArray(hierarchy);
     if (!matrices) return false;
 
-    const auto rotate = [](const Quat& rotation, const Vec3& vector, Vec3& output) {
+    std::array<Transform, kGtaSaBoneCount> boneTargets{};
+    if (!BuildGtaSaRagdollPose(controller, calibration, boneTargets)) return false;
+
+    const auto normalize = [](const Quat& input, Quat& output) {
         const float norm = std::sqrt(
-            rotation.x*rotation.x + rotation.y*rotation.y +
-            rotation.z*rotation.z + rotation.w*rotation.w);
+            input.x*input.x + input.y*input.y +
+            input.z*input.z + input.w*input.w);
         if (!std::isfinite(norm) || norm <= 1.0e-6f) return false;
-        const Quat q{
-            rotation.x / norm, rotation.y / norm,
-            rotation.z / norm, rotation.w / norm
+        output = {input.x/norm, input.y/norm, input.z/norm, input.w/norm};
+        return true;
+    };
+    const auto multiply = [](const Quat& a, const Quat& b) {
+        return Quat{
+            a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
+            a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+            a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w,
+            a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z
         };
+    };
+    const auto rotate = [&](const Quat& rotation, const Vec3& vector, Vec3& output) {
+        Quat q{};
+        if (!normalize(rotation, q)) return false;
         const Vec3 qv{q.x, q.y, q.z};
         const Vec3 cross1{
             qv.y*vector.z - qv.z*vector.y,
@@ -483,194 +494,74 @@ bool WriteGtaSaRagdollPose(
         return IsFinite(output);
     };
 
-    const auto normalize = [](const Quat& input, Quat& output) {
-        const float norm = std::sqrt(
-            input.x*input.x + input.y*input.y +
-            input.z*input.z + input.w*input.w);
-        if (!std::isfinite(norm) || norm <= 1.0e-6f) return false;
-        output = {
-            input.x / norm, input.y / norm,
-            input.z / norm, input.w / norm
-        };
-        return true;
-    };
-
-    const auto multiply = [](const Quat& a, const Quat& b) {
-        return Quat{
-            a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
-            a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
-            a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w,
-            a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z
-        };
-    };
-
-    const auto jointCentre = [&](std::size_t jointIndex, Vec3& centre) {
-        if (jointIndex >= kJointCount) return false;
-        const JointDefinition& joint = controller.Joint(jointIndex);
-        if (joint.parent >= kPartCount || joint.child >= kPartCount) return false;
-        const Transform& parent = controller.Part(joint.parent).transform;
-        const Transform& child = controller.Part(joint.child).transform;
-        Vec3 parentOffset{};
-        Vec3 childOffset{};
-        if (!rotate(parent.rotation, joint.parentAnchor, parentOffset) ||
-            !rotate(child.rotation, joint.childAnchor, childOffset)) {
-            return false;
-        }
-        const Vec3 parentPoint{
-            parent.position.x + parentOffset.x,
-            parent.position.y + parentOffset.y,
-            parent.position.z + parentOffset.z
-        };
-        const Vec3 childPoint{
-            child.position.x + childOffset.x,
-            child.position.y + childOffset.y,
-            child.position.z + childOffset.z
-        };
-        centre = {
-            0.5f*(parentPoint.x + childPoint.x),
-            0.5f*(parentPoint.y + childPoint.y),
-            0.5f*(parentPoint.z + childPoint.z)
-        };
-        return IsFinite(centre);
-    };
-
-    std::array<Transform, kGtaSaBoneCount> boneTargets{};
-    boneTargets[0] = controller.Part(0).transform;
-    const auto setJointBone = [&](std::size_t boneIndex,
-                                  std::size_t jointIndex,
-                                  std::size_t orientationPart) {
-        if (boneIndex >= boneTargets.size() || orientationPart >= kPartCount) return false;
-        Vec3 centre{};
-        if (!jointCentre(jointIndex, centre)) return false;
-        boneTargets[boneIndex].position = centre;
-        boneTargets[boneIndex].rotation =
-            controller.Part(orientationPart).transform.rotation;
-        return true;
-    };
-
-    // Bone target order matches kGtaSaBoneTags in skeleton_bridge.hpp:
-    // pelvis, torso/neck/head, right arm, left arm, left leg, right leg.
-    if (!setJointBone(1, 6, 7)  ||
-        !setJointBone(2, 8, 8)  ||
-        !setJointBone(3, 10, 10) ||
-        !setJointBone(4, 11, 12) ||
-        !setJointBone(5, 16, 17) ||
-        !setJointBone(6, 17, 18) ||
-        !setJointBone(7, 18, 19) ||
-        !setJointBone(8, 19, 20) ||
-        !setJointBone(9, 12, 13) ||
-        !setJointBone(10, 13, 14) ||
-        !setJointBone(11, 14, 15) ||
-        !setJointBone(12, 15, 16) ||
-        !setJointBone(13, 0, 1) ||
-        !setJointBone(14, 1, 2) ||
-        !setJointBone(15, 2, 3) ||
-        !setJointBone(16, 3, 4) ||
-        !setJointBone(17, 4, 5) ||
-        !setJointBone(18, 5, 6)) {
-        return false;
-    }
-
     constexpr std::uint32_t kLocalSpaceMatrices = 0x4000u;
-    const bool hierarchyUsesLocalSpace =
+    const bool localSpace =
         (static_cast<std::uint32_t>(hierarchy->flags) & kLocalSpaceMatrices) != 0u;
-
-    Transform pedWorldTransform{};
-    if (!hierarchyUsesLocalSpace) {
+    Transform pedWorld{};
+    if (!localSpace) {
         const CMatrix* pedMatrix = ped->GetMatrix();
         if (!pedMatrix) return false;
-        RwMatrix pedRwMatrix{};
-        pedRwMatrix.right = {pedMatrix->right.x, pedMatrix->right.y, pedMatrix->right.z};
-        pedRwMatrix.up = {pedMatrix->up.x, pedMatrix->up.y, pedMatrix->up.z};
-        pedRwMatrix.at = {pedMatrix->at.x, pedMatrix->at.y, pedMatrix->at.z};
-        pedRwMatrix.pos = {pedMatrix->pos.x, pedMatrix->pos.y, pedMatrix->pos.z};
-        SkeletonProbeFailure matrixFailure = SkeletonProbeFailure::None;
-        if (!MatrixToTransform(pedRwMatrix, pedWorldTransform, matrixFailure)) return false;
+        RwMatrix rw{};
+        rw.right = {pedMatrix->right.x,pedMatrix->right.y,pedMatrix->right.z};
+        rw.up = {pedMatrix->up.x,pedMatrix->up.y,pedMatrix->up.z};
+        rw.at = {pedMatrix->at.x,pedMatrix->at.y,pedMatrix->at.z};
+        rw.pos = {pedMatrix->pos.x,pedMatrix->pos.y,pedMatrix->pos.z};
+        SkeletonProbeFailure failure = SkeletonProbeFailure::None;
+        if (!MatrixToTransform(rw,pedWorld,failure)) return false;
     }
 
     const auto localToWorld = [&](const Transform& local, Transform& world) {
-        Quat parentRotation{};
-        Quat localRotation{};
-        if (!normalize(pedWorldTransform.rotation, parentRotation) ||
-            !normalize(local.rotation, localRotation)) {
-            return false;
-        }
-        Vec3 worldOffset{};
-        if (!rotate(parentRotation, local.position, worldOffset)) return false;
+        Quat rootRotation{}, localRotation{};
+        if (!normalize(pedWorld.rotation,rootRotation) ||
+            !normalize(local.rotation,localRotation)) return false;
+        Vec3 offset{};
+        if (!rotate(rootRotation,local.position,offset)) return false;
         world.position = {
-            pedWorldTransform.position.x + worldOffset.x,
-            pedWorldTransform.position.y + worldOffset.y,
-            pedWorldTransform.position.z + worldOffset.z
+            pedWorld.position.x+offset.x,
+            pedWorld.position.y+offset.y,
+            pedWorld.position.z+offset.z
         };
-        world.rotation = multiply(parentRotation, localRotation);
+        world.rotation = multiply(rootRotation,localRotation);
         return IsFinite(world.position) &&
-               std::isfinite(world.rotation.x) &&
-               std::isfinite(world.rotation.y) &&
-               std::isfinite(world.rotation.z) &&
-               std::isfinite(world.rotation.w);
+            std::isfinite(world.rotation.x) && std::isfinite(world.rotation.y) &&
+            std::isfinite(world.rotation.z) && std::isfinite(world.rotation.w);
     };
 
-    const auto transformToMatrix = [&](const Transform& transform, RwMatrix& matrix) {
+    const auto toMatrix = [&](const Transform& transform, RwMatrix& matrix) {
         if (!IsFinite(transform.position)) return false;
         Quat q{};
-        if (!normalize(transform.rotation, q)) return false;
-
-        const float xx = q.x*q.x, yy = q.y*q.y, zz = q.z*q.z;
-        const float xy = q.x*q.y, xz = q.x*q.z, yz = q.y*q.z;
-        const float wx = q.w*q.x, wy = q.w*q.y, wz = q.w*q.z;
-
-        matrix.right = {
-            1.0f - 2.0f*(yy + zz),
-            2.0f*(xy + wz),
-            2.0f*(xz - wy)
-        };
-        matrix.up = {
-            2.0f*(xy - wz),
-            1.0f - 2.0f*(xx + zz),
-            2.0f*(yz + wx)
-        };
-        matrix.at = {
-            2.0f*(xz + wy),
-            2.0f*(yz - wx),
-            1.0f - 2.0f*(xx + yy)
-        };
-        matrix.pos = {
-            transform.position.x,
-            transform.position.y,
-            transform.position.z
-        };
+        if (!normalize(transform.rotation,q)) return false;
+        const float xx=q.x*q.x, yy=q.y*q.y, zz=q.z*q.z;
+        const float xy=q.x*q.y, xz=q.x*q.z, yz=q.y*q.z;
+        const float wx=q.w*q.x, wy=q.w*q.y, wz=q.w*q.z;
+        matrix.right = {1.0f-2.0f*(yy+zz),2.0f*(xy+wz),2.0f*(xz-wy)};
+        matrix.up = {2.0f*(xy-wz),1.0f-2.0f*(xx+zz),2.0f*(yz+wx)};
+        matrix.at = {2.0f*(xz+wy),2.0f*(yz-wx),1.0f-2.0f*(xx+yy)};
+        matrix.pos = {transform.position.x,transform.position.y,transform.position.z};
         matrix.flags = (matrix.flags & ~0x20003u) | 0x3u;
         return IsFinite(matrix.right) && IsFinite(matrix.up) &&
                IsFinite(matrix.at) && IsFinite(matrix.pos);
     };
 
-    std::array<RwInt32, kGtaSaBoneCount> matrixIndices{};
-    std::array<RwMatrix, kGtaSaBoneCount> stagedMatrices{};
-    for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
-        const RwInt32 index = RpHAnimIDGetIndex(
-            hierarchy, static_cast<RwInt32>(kGtaSaBoneTags[i]));
-        if (index < 0 || index >= hierarchy->numNodes) return false;
-        for (std::size_t prior = 0; prior < i; ++prior) {
-            if (matrixIndices[prior] == index) return false;
-        }
-
-        matrixIndices[i] = index;
-        Transform target = boneTargets[i];
-        if (!hierarchyUsesLocalSpace) {
+    std::array<RwInt32,kGtaSaBoneCount> indices{};
+    std::array<RwMatrix,kGtaSaBoneCount> staged{};
+    for (std::size_t i=0;i<kGtaSaBoneCount;++i) {
+        const RwInt32 index=RpHAnimIDGetIndex(
+            hierarchy,static_cast<RwInt32>(kGtaSaBoneTags[i]));
+        if(index<0||index>=hierarchy->numNodes) return false;
+        for(std::size_t j=0;j<i;++j) if(indices[j]==index) return false;
+        indices[i]=index;
+        Transform target=boneTargets[i];
+        if(!localSpace) {
             Transform worldTarget{};
-            if (!localToWorld(target, worldTarget)) return false;
-            target = worldTarget;
+            if(!localToWorld(target,worldTarget)) return false;
+            target=worldTarget;
         }
-
-        RwMatrix candidate = matrices[index];
-        if (!transformToMatrix(target, candidate)) return false;
-        stagedMatrices[i] = candidate;
+        RwMatrix candidate=matrices[index];
+        if(!toMatrix(target,candidate)) return false;
+        staged[i]=candidate;
     }
-
-    for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
-        matrices[matrixIndices[i]] = stagedMatrices[i];
-    }
+    for(std::size_t i=0;i<kGtaSaBoneCount;++i) matrices[indices[i]]=staged[i];
     return true;
 }
-
 } // namespace newdoll

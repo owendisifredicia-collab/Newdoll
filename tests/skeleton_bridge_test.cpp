@@ -73,6 +73,10 @@ int main() {
     setSource(17, {1.0f, 0.0f, -5.0f}); // right knee
     setSource(18, {1.0f, 1.0f, -6.0f}); // right ankle
 
+    source[3].rotation = {0.0f, 0.1305262f, 0.0f, 0.9914449f};
+    source[6].rotation = {0.0f, 0.0f, 0.2588190f, 0.9659258f};
+    source[14].rotation = {0.1305262f, 0.0f, 0.0f, 0.9914449f};
+
     SkeletonPose pose{};
     assert(BuildSkeletonPose(source, pose));
     assert(pose.valid);
@@ -98,6 +102,27 @@ int main() {
     assert(bindingDiagnostics.minMeasuredSpan > 0.09f);
     assert(bindingDiagnostics.maxMeasuredSpan < 0.5f);
     assert(bindingDiagnostics.maxAnchorMismatch < 1.0e-4f);
+
+    GtaSaRagdollPoseCalibration ragdollCalibration{};
+    assert(CalibrateGtaSaRagdollPose(
+        calibrationPose, boundController, ragdollCalibration));
+    std::array<Transform, kGtaSaBoneCount> reconstructedBones{};
+    assert(BuildGtaSaRagdollPose(
+        boundController, ragdollCalibration, reconstructedBones));
+    for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
+        const Transform& original = calibrationPose.sourceBones[i];
+        const Transform& reconstructed = reconstructedBones[i];
+        const float dx = original.position.x - reconstructed.position.x;
+        const float dy = original.position.y - reconstructed.position.y;
+        const float dz = original.position.z - reconstructed.position.z;
+        assert(std::sqrt(dx*dx + dy*dy + dz*dz) < 1.0e-4f);
+        const float rotationDot =
+            original.rotation.x*reconstructed.rotation.x +
+            original.rotation.y*reconstructed.rotation.y +
+            original.rotation.z*reconstructed.rotation.z +
+            original.rotation.w*reconstructed.rotation.w;
+        assert(std::fabs(std::fabs(rotationDot) - 1.0f) < 1.0e-4f);
+    }
 
     // Refresh animated muscle targets without replacing the persistent
     // controller's body transforms, velocities, or calibrated joint anchors.

@@ -60,6 +60,15 @@ struct SkeletonJointAnchor {
 struct SkeletonPose {
     std::array<Transform, kPartCount> parts{};
     std::array<SkeletonJointAnchor, kJointCount> jointAnchors{};
+    // Original ped-local HAnim transforms, kept apart from the reduced
+    // 21-part physics skeleton.
+    std::array<Transform, kGtaSaBoneCount> sourceBones{};
+    bool valid = false;
+};
+
+struct GtaSaRagdollPoseCalibration {
+    // Per-bone rest transform relative to its mapped physics segment.
+    std::array<Transform, kGtaSaBoneCount> boneLocalOffsets{};
     bool valid = false;
 };
 
@@ -89,6 +98,20 @@ bool UpdateControllerMuscleTargetsFromSkeletonPose(
     ActiveRagdollController& controller,
     const SkeletonPose& pose,
     float deltaSeconds = kFixedStep);
+
+// Capture each source bone's rest offset relative to its mapped physics segment.
+bool CalibrateGtaSaRagdollPose(
+    const SkeletonPose& pose,
+    const ActiveRagdollController& controller,
+    GtaSaRagdollPoseCalibration& calibration);
+
+// Reconstruct all source bone transforms from the current physics pose and
+// the per-bone offsets captured from the original animation skeleton.
+bool BuildGtaSaRagdollPose(
+    const ActiveRagdollController& controller,
+    const GtaSaRagdollPoseCalibration& calibration,
+    std::array<Transform, kGtaSaBoneCount>& output);
+
 
 // Input order is exactly kGtaSaBoneTags. Source transforms are local to the
 // ped's RenderWare object; this function does not apply the ped world matrix.
@@ -205,6 +228,7 @@ bool CaptureGtaSaSkeletonPose(
 // node matrices after animation has updated them for the current render frame.
 bool WriteGtaSaRagdollPose(
     CPed* ped,
-    const ActiveRagdollController& controller);
+    const ActiveRagdollController& controller,
+    const GtaSaRagdollPoseCalibration& calibration);
 
 } // namespace newdoll

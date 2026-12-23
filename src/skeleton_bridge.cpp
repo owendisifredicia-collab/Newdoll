@@ -302,6 +302,7 @@ bool BuildSkeletonPose(
     for (const Transform& transform : source) {
         if (!IsValidTransform(transform)) return false;
     }
+    output.sourceBones = source;
 
     // Source index lookup follows kGtaSaBoneTags.
     constexpr std::size_t pelvis = 0, spine = 1, spine1 = 2, neck = 3, head = 4;
@@ -419,6 +420,64 @@ Vec3 LocalPointToPed(const Vec3& local, const Transform& frame) {
         frame.position.y + rotated.y,
         frame.position.z + rotated.z
     };
+}
+
+bool BuildRagdollBoneBaseTransforms(
+    const ActiveRagdollController& controller,
+    std::array<Transform, kGtaSaBoneCount>& bones) {
+    if (!controller.IsFinite()) return false;
+    bones = {};
+    bones[0] = controller.Part(0).transform;
+
+    const auto jointCentre = [&](std::size_t jointIndex, Vec3& centre) {
+        if (jointIndex >= kJointCount) return false;
+        const JointDefinition& joint = controller.Joint(jointIndex);
+        if (joint.parent >= kPartCount || joint.child >= kPartCount) return false;
+        const Vec3 parentPoint = LocalPointToPed(
+            joint.parentAnchor, controller.Part(joint.parent).transform);
+        const Vec3 childPoint = LocalPointToPed(
+            joint.childAnchor, controller.Part(joint.child).transform);
+        centre = {
+            0.5f*(parentPoint.x + childPoint.x),
+            0.5f*(parentPoint.y + childPoint.y),
+            0.5f*(parentPoint.z + childPoint.z)
+        };
+        return IsFinite(centre);
+    };
+    const auto setJointBone = [&](std::size_t boneIndex,
+                                  std::size_t jointIndex,
+                                  std::size_t orientationPart) {
+        if (boneIndex >= bones.size() || orientationPart >= kPartCount) return false;
+        Vec3 centre{};
+        if (!jointCentre(jointIndex, centre)) return false;
+        bones[boneIndex].position = centre;
+        bones[boneIndex].rotation =
+            controller.Part(orientationPart).transform.rotation;
+        return IsValidTransform(bones[boneIndex]);
+    };
+
+    // HAnim order: pelvis, torso/head, right arm, left arm, then both legs.
+    if (!setJointBone(1, 6, 7)  ||
+        !setJointBone(2, 8, 8)  ||
+        !setJointBone(3, 10, 10) ||
+        !setJointBone(4, 11, 12) ||
+        !setJointBone(5, 16, 17) ||
+        !setJointBone(6, 17, 18) ||
+        !setJointBone(7, 18, 19) ||
+        !setJointBone(8, 19, 20) ||
+        !setJointBone(9, 12, 13) ||
+        !setJointBone(10, 13, 14) ||
+        !setJointBone(11, 14, 15) ||
+        !setJointBone(12, 15, 16) ||
+        !setJointBone(13, 0, 1) ||
+        !setJointBone(14, 1, 2) ||
+        !setJointBone(15, 2, 3) ||
+        !setJointBone(16, 3, 4) ||
+        !setJointBone(17, 4, 5) ||
+        !setJointBone(18, 5, 6)) {
+        return false;
+    }
+    return IsValidTransform(bones[0]);
 }
 
 struct BodyGeometryProfile {
@@ -658,6 +717,62 @@ bool WorldToLocalTransform(
     local.position = RotateVector(inverseParent, offset);
     local.rotation = Normalize(Multiply(inverseParent, Normalize(world.rotation)));
     return IsValidTransform(local);
+}
+
+bool CalibrateGtaSaRagdollPose(
+    const SkeletonPose& pose,
+    const ActiveRagdollController& controller,
+    GtaSaRagdollPoseCalibration& calibration) {
+    calibration = {};
+    if (!pose.valid || !controller.IsFinite()) return false;
+
+    std::array<Transform, kGtaSaBoneCount> baseBones{};
+    if (!BuildRagdollBoneBaseTransforms(controller, baseBones)) return false;
+
+    GtaSaRagdollPoseCalibration candidate{};
+    for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
+        if (!WorldToLocalTransform(
+                pose.sourceBones[i], baseBones[i], candidate.boneLocalOffsets[i])) {
+            return false;
+        }
+    }
+    candidate.valid = true;
+    calibration = candidate;
+    return true;
+}
+
+bool BuildGtaSaRagdollPose(
+    const ActiveRagdollController& controller,
+    const GtaSaRagdollPoseCalibration& calibration,
+    std::array<Transform, kGtaSaBoneCount>& output) {
+    output = {};
+    if (!calibration.valid) return false;
+
+    std::array<Transform, kGtaSaBoneCount> baseBones{};
+    if (!BuildRagdollBoneBaseTransforms(controller, baseBones)) return false;
+
+    for (std::size_t i = 0; i < kGtaSaBoneCount; ++i) {
+        const Transform& base = baseBones[i];
+        const Transform& offset = calibration.boneLocalOffsets[i];
+        if (!IsValidTransform(base) || !IsValidTransform(offset)) {
+            output = {};
+            return false;
+        }
+        const Quat baseRotation = Normalize(base.rotation);
+        const Vec3 rotatedOffset = RotatePoint(baseRotation, offset.position);
+        output[i].position = {
+            base.position.x + rotatedOffset.x,
+            base.position.y + rotatedOffset.y,
+            base.position.z + rotatedOffset.z
+        };
+        output[i].rotation = Normalize(
+            Multiply(baseRotation, Normalize(offset.rotation)));
+        if (!IsValidTransform(output[i])) {
+            output = {};
+            return false;
+        }
+    }
+    return true;
 }
 
 bool UpdateControllerMuscleTargetsFromSkeletonPose(

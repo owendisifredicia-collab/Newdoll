@@ -31,6 +31,7 @@ bool gRagdollTestMode = false;
 bool gPlayerRagdollActive = false;
 bool gRagdollWriteBackLogged = false;
 
+newdoll::GtaSaRagdollPoseCalibration gPlayerRagdollCalibration{};
 newdoll::ActiveRagdollController gPlayerPhysicsController;
 CPed* gPlayerPhysicsPed = nullptr;
 bool gPlayerPhysicsReady = false;
@@ -134,6 +135,7 @@ bool AdvancePersistentPlayerPhysics(
         gHavePlayerPhysicsTick = false;
         gPlayerRagdollActive = false;
         gRagdollWriteBackLogged = false;
+        gPlayerRagdollCalibration = {};
         ResetPhysicsSummary();
     }
 
@@ -155,7 +157,15 @@ bool AdvancePersistentPlayerPhysics(
         settings.muscleMotors = true;
         initialController.SetSettings(settings);
 
+        newdoll::GtaSaRagdollPoseCalibration initialCalibration{};
+        if (!newdoll::CalibrateGtaSaRagdollPose(
+                pose, initialController, initialCalibration)) {
+            LogBoth("ERROR: Source-bone rest calibration failed; ragdoll handoff blocked to preserve CJ shape.");
+            return false;
+        }
+
         gPlayerPhysicsController = initialController;
+        gPlayerRagdollCalibration = initialCalibration;
         gPlayerPhysicsPed = ped;
         gPlayerPhysicsReady = true;
         gLastPlayerPhysicsTick = now;
@@ -391,6 +401,7 @@ ON_MOD_LOAD()
                 gHavePlayerPhysicsTick = false;
                 gPlayerRagdollActive = false;
                 gRagdollWriteBackLogged = false;
+                gPlayerRagdollCalibration = {};
                 ResetPhysicsSummary();
             }
 
@@ -433,7 +444,8 @@ ON_MOD_LOAD()
                 if (shouldActivateRagdoll) ActivatePlayerRagdoll(pose);
 
                 if (gPlayerRagdollActive) {
-                    if (newdoll::WriteGtaSaRagdollPose(ped, gPlayerPhysicsController)) {
+                    if (newdoll::WriteGtaSaRagdollPose(
+                            ped, gPlayerPhysicsController, gPlayerRagdollCalibration)) {
                         if (!gRagdollWriteBackLogged) {
                             LogBoth("HAnim ragdoll write-back active: all 19 source bones committed.");
                             gRagdollWriteBackLogged = true;
