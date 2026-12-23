@@ -490,12 +490,6 @@ bool CaptureGtaSaSkeletonPose(
             // parent. Do not remove the parent transform a second time.
             output.hanimLocalTransforms[index] = nodePedLocal[index];
         }
-        if (parent < -1) {
-            RecordFailure(report, SkeletonProbeFailure::InvalidHierarchyTopology,
-                          nodeTagByMatrixIndex[index],
-                          static_cast<std::int32_t>(index));
-            return false;
-        }
     }
 
     output.hanimNodeCount = hierarchyNodeCount;
