@@ -554,6 +554,7 @@ ON_MOD_LOAD()
                     gLastDeliriumTick = now;
                     newdoll::DeliriumPoseFrame physicsPose{};
                     if (newdoll::DeliriumRagdollMatchesPose(pose) &&
+                        newdoll::UpdateDeliriumRagdollWorld(ped, pose) &&
                         newdoll::UpdateDeliriumRagdollAnimationPose(pose) &&
                         newdoll::AdvanceDeliriumRagdoll(frameDelta, physicsPose) &&
                         newdoll::WriteGtaSaDeliriumPose(
