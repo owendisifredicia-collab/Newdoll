@@ -273,7 +273,9 @@ bool BuildNeutralHAnimBindPose(
     const std::int32_t* nodeTagByMatrixIndex,
     const Transform& pedWorld,
     const SkeletonPose& sampledPose,
-    SkeletonPose& output) {
+    SkeletonPose& output,
+    std::size_t* matchingSkinAtomics,
+    std::size_t* conflictingBindNodes) {
     const std::size_t count = sampledPose.hanimNodeCount;
     if (!ped || !hierarchy || !parentByMatrixIndex || !nodeTagByMatrixIndex ||
         count == 0 || count > kMaxHAnimNodes) return false;
@@ -303,6 +305,8 @@ bool BuildNeutralHAnimBindPose(
     search.haveBind = &haveBind;
     search.nodeCount = count;
     RpClumpForAllAtomics(ped->m_pRwClump, CollectSkinBindPose, &search);
+    if (matchingSkinAtomics) *matchingSkinAtomics = search.matchingSkinAtomics;
+    if (conflictingBindNodes) *conflictingBindNodes = search.conflictingBindNodes;
 
     // The major physical anchors must come from the mesh's neutral skin pose.
     // If they are missing, do not silently promote a death/animation pose to bind.
@@ -783,6 +787,39 @@ bool CaptureGtaSaSkeletonPose(
 
     output.hanimNodeCount = hierarchyNodeCount;
     output.hanimMatricesWorldSpace = hierarchyIsWorldSpace;
+
+    Transform pedWorldForBind = pedWorldTransform;
+    if (!hierarchyIsWorldSpace) {
+        const CMatrix* pedMatrix = ped->GetMatrix();
+        if (pedMatrix) {
+            RwMatrix pedWorldRw{};
+            pedWorldRw.right = {pedMatrix->right.x, pedMatrix->right.y, pedMatrix->right.z};
+            pedWorldRw.up = {pedMatrix->up.x, pedMatrix->up.y, pedMatrix->up.z};
+            pedWorldRw.at = {pedMatrix->at.x, pedMatrix->at.y, pedMatrix->at.z};
+            pedWorldRw.pos = {pedMatrix->pos.x, pedMatrix->pos.y, pedMatrix->pos.z};
+            SkeletonProbeFailure pedFailure = SkeletonProbeFailure::None;
+            MatrixToTransform(pedWorldRw, pedWorldForBind, pedFailure);
+        } else {
+            pedWorldForBind = {};
+        }
+    }
+
+    std::size_t matchingSkinAtomics = 0;
+    std::size_t conflictingBindNodes = 0;
+    output.hanimBindPoseValid = BuildNeutralHAnimBindPose(
+        ped,
+        hierarchy,
+        parentByMatrixIndex.data(),
+        nodeTagByMatrixIndex.data(),
+        pedWorldForBind,
+        output,
+        output,
+        &matchingSkinAtomics,
+        &conflictingBindNodes);
+    report.bindPoseValid = output.hanimBindPoseValid;
+    report.bindPoseDirectNodeCount = output.hanimBindBoneCount;
+    (void)matchingSkinAtomics;
+    (void)conflictingBindNodes;
     return true;
 }
 
