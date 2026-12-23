@@ -414,6 +414,16 @@ void ActiveRagdollController::SolveBodyContacts(StepStats& stats) {
                 }
             }
             if (directlyJointed) continue;
+
+            // The proximal left/right thigh capsules intentionally overlap
+            // around the pelvis in the calibrated proxy rig. Treating that
+            // expected anatomical overlap as a contact pushes both hip chains
+            // apart and makes the knee anchors fight the collision solver.
+            // Keep all other non-adjacent body pairs collidable.
+            constexpr std::size_t kLeftThighPart = 1;
+            constexpr std::size_t kRightThighPart = 4;
+            if (i == kLeftThighPart && j == kRightThighPart) continue;
+
             ++stats.bodyPairsTested;
 
             const float inverseMassA = 1.0f / std::max(0.05f, a.mass);
