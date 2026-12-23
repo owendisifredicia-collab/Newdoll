@@ -305,8 +305,8 @@ void ActiveRagdollController::FixedStep(StepStats& stats) {
 
     // Report the residual after all constraints, rather than the largest
     // pre-correction error encountered during an earlier solver iteration.
-    stats.maxJointAnchorError = 0.0f;
-    stats.worstJointIndex = static_cast<std::uint32_t>(kJointCount);
+    float finalMaxJointError = 0.0f;
+    std::uint32_t finalWorstJoint = static_cast<std::uint32_t>(kJointCount);
     for (std::size_t jointIndex = 0; jointIndex < kJointCount; ++jointIndex) {
         const JointDefinition& joint = joints_[jointIndex];
         const BodyPart& parent = parts_[joint.parent];
@@ -318,10 +318,16 @@ void ActiveRagdollController::FixedStep(StepStats& stats) {
         const Vec3 childPoint = Add(child.transform.position,
                                     Rotate(child.transform.rotation, joint.childAnchor));
         const float errorLength = Length(Sub(childPoint, parentPoint));
-        if (std::isfinite(errorLength) && errorLength > stats.maxJointAnchorError) {
-            stats.maxJointAnchorError = errorLength;
-            stats.worstJointIndex = static_cast<std::uint32_t>(jointIndex);
+        if (std::isfinite(errorLength) && errorLength > finalMaxJointError) {
+            finalMaxJointError = errorLength;
+            finalWorstJoint = static_cast<std::uint32_t>(jointIndex);
         }
+    }
+    // StepStats aggregates multiple fixed substeps; retain the worst final
+    // residual across those substeps instead of overwriting an earlier peak.
+    if (finalMaxJointError > stats.maxJointAnchorError) {
+        stats.maxJointAnchorError = finalMaxJointError;
+        stats.worstJointIndex = finalWorstJoint;
     }
 }
 
