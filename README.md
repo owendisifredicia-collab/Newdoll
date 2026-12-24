@@ -47,6 +47,14 @@ GitHub Actions runs host-side controller/mapping tests and builds `libs/arm64-v8
 
 The `[Runtime]` key `persistent_physics=1` (default on) retains one player controller and advances it on every player pre-render callback. Set it to `0` to disable the physics system. In `[Ragdoll]`, `ragdoll_on_death=1` (default) transfers ownership to physics when CJ is dead; set `ragdoll_test_mode=1` to activate immediately after the first valid player pose. In ragdoll mode, animation targets are no longer refreshed and the controller writes 24 bone matrices after each animation update. Verbose skeleton diagnostics remain optional under `[Diagnostics]`.
 
+## Custom character profile (Nabil-compatible)
+
+On first startup, Newdoll creates `Newdoll.character.json` in the AML config directory from the Delirium default character profile. The file uses the `nm-character-1` JSON schema used by the custom-character loader in the YoucefNabil Delirium fork: 21 body parts, 20 joints, self-collision pairs, and the optional 21-part build definition.
+
+Newdoll loads this file at initialization and uses the same validated profile to initialize the character asset and build the fitted ragdoll. You can edit the profile to tune part frames, masses, joint axes/limits, muscle stiffness, damping, strength, torque limits, and collision pairs. Keep the 21-part / 20-joint structure intact. If an existing profile is malformed or exceeds 1 MiB, Newdoll reports the error and refuses to silently overwrite it; remove or repair the file to regenerate the default.
+
+This adapts the fork's custom-character data path without replacing the stable Android runtime ABI. It does not import GTA IV game assets or require extracted GTA IV character files.
+
 ## Install status
 
 This milestone builds a rest-pose-calibrated HAnim ragdoll write-back path. A host regression test reconstructs all 24 source bones at the exact initial position and rotation before any physics step. First visual validation should use `ragdoll_test_mode=1` so the controller takes ownership immediately; set it back to `0` and retain `ragdoll_on_death=1` for normal use. GTA collision-world integration and get-up recovery are not included yet.
