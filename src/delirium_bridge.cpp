@@ -10,6 +10,8 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <fstream>
+#include <iterator>
 #include <link.h>
 #include <string>
 #if defined(__ANDROID__)
@@ -116,6 +118,8 @@ DeliriumApi gApi{};
 DeliriumSession gSession{};
 DeliriumLogFn gLog = nullptr;
 std::string gLibraryPath;
+std::string gCharacterJson;
+std::string gCharacterProfilePath;
 
 void Log(const std::string& message) {
     if (gLog) gLog(message.c_str());
@@ -130,6 +134,65 @@ std::string LastError(const char* context) {
         result += error;
     }
     return result;
+}
+
+bool LoadCharacterProfile(const char* configPath) {
+    constexpr std::size_t kMaxCharacterBytes = 1024 * 1024;
+    gCharacterJson.clear();
+    gCharacterProfilePath.clear();
+
+    if (configPath && *configPath) {
+        gCharacterProfilePath = std::string(configPath) + "/Newdoll.character.json";
+    }
+
+    if (!gCharacterProfilePath.empty() && access(gCharacterProfilePath.c_str(), F_OK) == 0) {
+        std::ifstream input(gCharacterProfilePath, std::ios::binary);
+        if (!input) {
+            Log("Could not open Newdoll.character.json; refusing to replace the custom profile.");
+            return false;
+        }
+        gCharacterJson.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+        if (gCharacterJson.empty() || gCharacterJson.size() > kMaxCharacterBytes) {
+            Log("Newdoll.character.json is empty or exceeds the 1 MiB safety limit.");
+            gCharacterJson.clear();
+            return false;
+        }
+        Log("Loaded custom nm-character-1 profile: " + gCharacterProfilePath);
+        return true;
+    }
+
+    std::vector<char> generated(65536, '\0');
+    const std::int32_t written = gApi.ownCharacter(
+        generated.data(), static_cast<std::int32_t>(generated.size()));
+    const void* terminator = std::memchr(generated.data(), '\0', generated.size());
+    if (written <= 1 || static_cast<std::size_t>(written) > generated.size() ||
+        !terminator || generated[0] != '{') {
+        Log(LastError("nm_own_character failed or returned invalid character data"));
+        return false;
+    }
+
+    gCharacterJson.assign(generated.data(),
+        static_cast<const char*>(terminator) - generated.data());
+    if (gCharacterJson.empty() || gCharacterJson.size() > kMaxCharacterBytes) {
+        Log("Generated Delirium character profile is invalid or too large.");
+        gCharacterJson.clear();
+        return false;
+    }
+
+    if (!gCharacterProfilePath.empty()) {
+        std::ofstream output(gCharacterProfilePath, std::ios::binary | std::ios::trunc);
+        if (output) {
+            output.write(gCharacterJson.data(), static_cast<std::streamsize>(gCharacterJson.size()));
+            if (output.good()) {
+                Log("Created editable nm-character-1 profile: " + gCharacterProfilePath);
+            } else {
+                Log("Could not finish writing Newdoll.character.json; using the in-memory default.");
+            }
+        } else {
+            Log("Could not create Newdoll.character.json; using the in-memory default.");
+        }
+    }
+    return true;
 }
 
 template <typename T>
@@ -769,16 +832,12 @@ bool InitializeDeliriumEngine(const char* amlConfigPath, DeliriumLogFn log) {
         return false;
     }
 
-    std::vector<char> character(65536, '\0');
-    const std::int32_t written = gApi.ownCharacter(character.data(), static_cast<std::int32_t>(character.size()));
-    if (written < 0 || character[0] != '{' ||
-        std::memchr(character.data(), '\0', character.size()) == nullptr) {
-        Log(LastError("nm_own_character failed or returned invalid character data"));
+    if (!LoadCharacterProfile(amlConfigPath)) {
         dlclose(gApi.handle);
         gApi = {};
         return false;
     }
-    const std::int32_t initialized = gApi.initCharacter(character.data());
+    const std::int32_t initialized = gApi.initCharacter(gCharacterJson.c_str());
     if (initialized < 0) {
         Log(LastError("nm_init_character failed"));
         dlclose(gApi.handle);
@@ -795,7 +854,7 @@ bool InitializeDeliriumEngine(const char* amlConfigPath, DeliriumLogFn log) {
     }
     Log("Delirium SDK core 0.9.3 loaded from " + gLibraryPath +
         "; no-game profile initialized; provisional number mode confirmed; missing slots=" + std::to_string(missing) +
-        "; character bytes=" + std::to_string(written));
+        "; character bytes=" + std::to_string(gCharacterJson.size()));
     return true;
 }
 
@@ -804,6 +863,8 @@ void ShutdownDeliriumEngine() {
     if (gApi.handle) dlclose(gApi.handle);
     gApi = {};
     gLibraryPath.clear();
+    gCharacterJson.clear();
+    gCharacterProfilePath.clear();
 }
 
 bool DeliriumEngineAvailable() {
@@ -856,14 +917,12 @@ bool StartDeliriumRagdoll(CPed* ped, const SkeletonPose& pose, bool followAnimat
 
     // Build the upstream 21-part articulated body fitted to the actual GTA
     // skeleton joint positions (metres, Z-up), then hand the animation pose in.
-    std::vector<char> character(65536, '\0');
-    const std::int32_t charSize = gApi.ownCharacter(character.data(), static_cast<std::int32_t>(character.size()));
-    if (charSize < 0 || character[0] != '{') {
-        Log(LastError("could not read Delirium's authored 21-part character"));
+    if (gCharacterJson.empty()) {
+        Log("No validated Delirium character profile is loaded.");
         DestroySession();
         return false;
     }
-    gSession.baseBuild = gApi.buildFromCharacter(character.data());
+    gSession.baseBuild = gApi.buildFromCharacter(gCharacterJson.c_str());
     if (!gSession.baseBuild || gApi.buildPartCount(gSession.baseBuild) != 21) {
         Log(LastError("Delirium base character is not a 21-part rig"));
         DestroySession();
