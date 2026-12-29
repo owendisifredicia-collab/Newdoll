@@ -2,7 +2,7 @@ name: Newdoll AML ARM64
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'port/**']
   workflow_dispatch:
 
 permissions:
