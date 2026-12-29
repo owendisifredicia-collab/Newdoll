@@ -18,13 +18,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Extract original source archive
+      - name: Install Newdoll 0.5 active-recovery source
         run: |
-          unzip -q newdoll_v02.zip -d build-src
+          mkdir -p build-src
+          base64 -d .build-source/newdoll-0.5.zip.b64 > /tmp/newdoll-0.5.zip
+          unzip -q /tmp/newdoll-0.5.zip -d build-src
           cp -R build-src/. .
           test -s main.cpp
+          grep -q 'MYMODCFG(net.owendisifredicia.newdoll, Newdoll, 0.5' main.cpp
           test -s Android.mk
           test -s src/nm_bridge.hpp
+          test -s tests/nm_bridge_test.cpp
 
       - uses: nttld/setup-ndk@v1
         id: ndk
